@@ -247,21 +247,9 @@ public class InsertPagesCommand : IUndoableCommand
         _startIndex = startIndex;
     }
 
-    public void Execute()
-    {
-        for (int i = 0; i < _pages.Count; i++)
-        {
-            _doc.InsertPage(_startIndex + i, _pages[i]);
-        }
-    }
+    public void Execute() => _doc.InsertPagesRange(_startIndex, _pages);
 
-    public void Undo()
-    {
-        foreach (var page in _pages)
-        {
-            _doc.RemovePage(page);
-        }
-    }
+    public void Undo() => _doc.RemovePagesRange(_pages);
 }
 
 /// <summary>
@@ -285,24 +273,8 @@ public class ReplaceAllPagesCommand : IUndoableCommand
         _newPages = newPages?.ToList() ?? throw new ArgumentNullException(nameof(newPages));
     }
 
-    public void Execute()
-    {
-        _doc.Pages.Clear();
-        foreach (var page in _newPages)
-        {
-            _doc.Pages.Add(page);
-        }
-        _doc.UpdatePageNumbers();
-    }
+    public void Execute() => _doc.ReplaceAllPages(_newPages);
 
-    public void Undo()
-    {
-        _doc.Pages.Clear();
-        foreach (var page in _oldPages)
-        {
-            _doc.Pages.Add(page);
-        }
-        _doc.UpdatePageNumbers();
-    }
+    public void Undo() => _doc.ReplaceAllPages(_oldPages);
 }
 

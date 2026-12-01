@@ -81,6 +81,7 @@ public class PdfService : IPdfService
                 ReadingDirection = readingDirection
             };
 
+            var pages = new List<PdfPageModel>(pdfDoc.PageCount);
             for (int i = 0; i < pdfDoc.PageCount; i++)
             {
                 var pdfPage = pdfDoc.Pages[i];
@@ -103,8 +104,10 @@ public class PdfService : IPdfService
                     pageModel.HasSourceBinderInkAnnotation = true;
                     model.HasBinderInkAnnotations = true;
                 }
-                model.AddPage(pageModel);
+                pages.Add(pageModel);
             }
+
+            model.AddPagesRange(pages);
 
             if (model.HasBinderInkAnnotations)
             {
@@ -131,10 +134,9 @@ public class PdfService : IPdfService
             ? targetDoc.Pages.Count
             : insertIndex;
 
-        foreach (var page in importedDoc.Pages)
-        {
-            targetDoc.InsertPage(targetIndex++, page);
-        }
+        var pagesToInsert = importedDoc.Pages.ToList();
+        importedDoc.Clear();
+        targetDoc.InsertPagesRange(targetIndex, pagesToInsert);
     }
 
     /// <inheritdoc/>

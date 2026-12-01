@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
+using PDFBinder.Core.Helpers;
 
 namespace PDFBinder.Core.Models;
 
@@ -44,8 +45,10 @@ public partial class PdfDocumentModel : ObservableObject
     /// <summary>元PDFのビューワー設定（/ViewerPreferences /Direction）から読み取った綴じ方向</summary>
     public PdfReadingDirection ReadingDirection { get; set; } = PdfReadingDirection.LeftToRight;
 
+    private readonly BulkObservableCollection<PdfPageModel> _pages = new();
+
     /// <summary>ドキュメント内の全ページコレクション</summary>
-    public ObservableCollection<PdfPageModel> Pages { get; } = new();
+    public ObservableCollection<PdfPageModel> Pages => _pages;
 
     /// <summary>現在開いているファイル名（未保存時は名称未設定）</summary>
     public string FileName => string.IsNullOrEmpty(FilePath)
@@ -128,6 +131,111 @@ public partial class PdfDocumentModel : ObservableObject
         {
             Pages.Insert(index, page);
         }
+    }
+
+    /// <summary>
+    /// 複数のページを末尾に一括追加します（ページ番号更新および変更通知は1回のみ実行されます）。
+    /// </summary>
+    public void AddPagesRange(IEnumerable<PdfPageModel> pages)
+    {
+        var pageList = ValidateAndMaterializePages(pages);
+        if (pageList.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var page in pageList)
+        {
+            page.PropertyChanged += OnPagePropertyChanged;
+        }
+
+        _pages.AddRange(pageList);
+    }
+
+    /// <summary>
+    /// 複数のページを任意の位置に一括挿入します（ページ番号更新および変更通知は1回のみ実行されます）。
+    /// </summary>
+    public void InsertPagesRange(int index, IEnumerable<PdfPageModel> pages)
+    {
+        var pageList = ValidateAndMaterializePages(pages);
+        if (pageList.Count == 0)
+        {
+            return;
+        }
+
+        int targetIndex = (index < 0 || index > _pages.Count) ? _pages.Count : index;
+        foreach (var page in pageList)
+        {
+            page.PropertyChanged += OnPagePropertyChanged;
+        }
+
+        _pages.InsertRange(targetIndex, pageList);
+    }
+
+    /// <summary>
+    /// 指定された複数ページをドキュメントから一括削除します（ページ番号更新および変更通知は1回のみ実行されます）。
+    /// </summary>
+    /// <returns>実際に削除されたページ数</returns>
+    public int RemovePagesRange(IEnumerable<PdfPageModel> pages)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        var targetSet = new HashSet<PdfPageModel>(pages);
+        if (targetSet.Count == 0 || _pages.Count == 0)
+        {
+            return 0;
+        }
+
+        var targetsToRemove = new List<PdfPageModel>();
+        foreach (var page in _pages)
+        {
+            if (targetSet.Contains(page))
+            {
+                page.PropertyChanged -= OnPagePropertyChanged;
+                targetsToRemove.Add(page);
+            }
+        }
+
+        if (targetsToRemove.Count == 0)
+        {
+            return 0;
+        }
+
+        return _pages.RemoveRange(targetsToRemove);
+    }
+
+    /// <summary>
+    /// ドキュメント内の全ページを指定されたページ一覧で一括置換します（ページ番号更新および変更通知は1回のみ実行されます）。
+    /// </summary>
+    public void ReplaceAllPages(IEnumerable<PdfPageModel> pages)
+    {
+        var pageList = ValidateAndMaterializePages(pages);
+
+        foreach (var existing in _pages)
+        {
+            existing.PropertyChanged -= OnPagePropertyChanged;
+        }
+
+        foreach (var page in pageList)
+        {
+            page.PropertyChanged += OnPagePropertyChanged;
+        }
+
+        _pages.ReplaceAll(pageList);
+    }
+
+    /// <summary>
+    /// ページ一覧の null 検証を行いリストとして実体化します。
+    /// </summary>
+    private static List<PdfPageModel> ValidateAndMaterializePages(IEnumerable<PdfPageModel> pages)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        var pageList = new List<PdfPageModel>();
+        foreach (var page in pages)
+        {
+            ArgumentNullException.ThrowIfNull(page);
+            pageList.Add(page);
+        }
+        return pageList;
     }
 
     /// <summary>
