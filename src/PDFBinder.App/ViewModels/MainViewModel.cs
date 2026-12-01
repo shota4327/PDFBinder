@@ -810,9 +810,10 @@ public partial class MainViewModel : ObservableObject
 
     private void OnDocumentPagesCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
+        // PageCount 変更通知（OnDocumentPropertyChanged）側で UpdateDocumentPageProperties が実行されるため、
+        // ここではタイトル表示の更新のみを行いコマンド・プロパティ通知の二重発火を防止する。
         OnPropertyChanged(nameof(DisplayFileName));
         OnPropertyChanged(nameof(WindowTitle));
-        UpdateDocumentPageProperties();
     }
 
     /// <summary>
@@ -1242,7 +1243,9 @@ public partial class MainViewModel : ObservableObject
                 {
                     continue;
                 }
-                pagesToInsert.AddRange(importedDoc.Pages);
+                var importedPages = importedDoc.Pages.ToList();
+                importedDoc.Clear();
+                pagesToInsert.AddRange(importedPages);
             }
 
             if (pagesToInsert.Count == 0) return;

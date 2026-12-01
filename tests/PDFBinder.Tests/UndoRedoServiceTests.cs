@@ -83,4 +83,90 @@ public class UndoRedoServiceTests
         Assert.Equal(2, doc.Pages.Count);
         Assert.Equal(p1, doc.Pages[0]);
     }
+
+    [Fact]
+    public void ExecuteAndUndo_InsertPagesCommand_UsesBatchNotification()
+    {
+        // Arrange
+        var service = new UndoRedoService();
+        var doc = new PdfDocumentModel();
+        var existing = new[] { new PdfPageModel(), new PdfPageModel() };
+        doc.AddPagesRange(existing);
+
+        var inserted = new[] { new PdfPageModel(), new PdfPageModel(), new PdfPageModel() };
+        var cmd = new InsertPagesCommand(doc, inserted, 1);
+
+        int eventCount = 0;
+        doc.Pages.CollectionChanged += (_, _) => eventCount++;
+
+        // Act: Execute
+        service.Execute(cmd);
+
+        Assert.Equal(5, doc.PageCount);
+        Assert.Equal(1, eventCount);
+        Assert.Same(existing[0], doc.Pages[0]);
+        Assert.Same(inserted[0], doc.Pages[1]);
+        Assert.Same(inserted[2], doc.Pages[3]);
+        Assert.Same(existing[1], doc.Pages[4]);
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.Equal(i + 1, doc.Pages[i].PageNumber);
+        }
+
+        // Act: Undo
+        service.Undo();
+
+        Assert.Equal(2, doc.PageCount);
+        Assert.Equal(2, eventCount);
+        Assert.Same(existing[0], doc.Pages[0]);
+        Assert.Same(existing[1], doc.Pages[1]);
+        Assert.Equal(1, doc.Pages[0].PageNumber);
+        Assert.Equal(2, doc.Pages[1].PageNumber);
+
+        // Act: Redo
+        service.Redo();
+
+        Assert.Equal(5, doc.PageCount);
+        Assert.Equal(3, eventCount);
+    }
+
+    [Fact]
+    public void ExecuteAndUndo_ReplaceAllPagesCommand_UsesBatchNotificationAndManagesSubscriptions()
+    {
+        // Arrange
+        var service = new UndoRedoService();
+        var doc = new PdfDocumentModel();
+        var oldPages = new[] { new PdfPageModel(), new PdfPageModel() };
+        var newPages = new[] { new PdfPageModel(), new PdfPageModel(), new PdfPageModel(), new PdfPageModel() };
+        doc.AddPagesRange(oldPages);
+        doc.ResetModifiedState();
+
+        var cmd = new ReplaceAllPagesCommand(doc, oldPages, newPages);
+        int eventCount = 0;
+        doc.Pages.CollectionChanged += (_, _) => eventCount++;
+
+        // Act: Execute
+        service.Execute(cmd);
+
+        Assert.Equal(4, doc.PageCount);
+        Assert.Equal(1, eventCount);
+        Assert.Equal(4, doc.Pages[3].PageNumber);
+
+        // 旧ページのイベント購読が解除されていること
+        doc.ResetModifiedState();
+        oldPages[0].IsModified = true;
+        Assert.False(doc.IsModified);
+
+        // Act: Undo
+        service.Undo();
+
+        Assert.Equal(2, doc.PageCount);
+        Assert.Equal(2, eventCount);
+        Assert.Equal(2, doc.Pages[1].PageNumber);
+
+        // 復元された旧ページが再購読されていること
+        doc.ResetModifiedState();
+        oldPages[0].IsModified = true;
+        Assert.True(doc.IsModified);
+    }
 }

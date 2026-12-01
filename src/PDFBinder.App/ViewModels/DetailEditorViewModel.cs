@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 using PDFBinder.App.Controls;
 using PDFBinder.App.Helpers;
 using PDFBinder.App.Models;
+using PDFBinder.Core.Helpers;
 using PDFBinder.Core.Models;
 using PDFBinder.Core.Services;
 

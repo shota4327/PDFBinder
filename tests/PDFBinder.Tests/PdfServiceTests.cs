@@ -401,4 +401,45 @@ public class PdfServiceTests : IDisposable
             Assert.InRange(docModel.Pages[18].DisplayWidth, 360, 365);
         }
     }
+
+    [Fact]
+    public async Task LoadDocumentAsync_LargePageCount_AssignsSequentialPageNumbers()
+    {
+        // Arrange
+        const int pageCount = 150;
+        string largePdf = CreateSamplePdf("large_150.pdf", pageCount);
+
+        // Act
+        var docModel = await _service.LoadDocumentAsync(largePdf);
+
+        // Assert
+        Assert.Equal(pageCount, docModel.PageCount);
+        Assert.False(docModel.IsModified);
+        Assert.Equal(1, docModel.Pages[0].PageNumber);
+        Assert.Equal(75, docModel.Pages[74].PageNumber);
+        Assert.Equal(pageCount, docModel.Pages[pageCount - 1].PageNumber);
+    }
+
+    [Fact]
+    public async Task AppendDocumentAsync_MultiPagePdf_FiresSingleCollectionChangedNotification()
+    {
+        // Arrange
+        string pdf1 = CreateSamplePdf("base.pdf", 5);
+        string pdf2 = CreateSamplePdf("append_20.pdf", 20);
+        var targetDoc = await _service.LoadDocumentAsync(pdf1);
+        int collectionChangedCount = 0;
+        targetDoc.Pages.CollectionChanged += (_, _) => collectionChangedCount++;
+
+        // Act
+        await _service.AppendDocumentAsync(targetDoc, pdf2, insertIndex: 2);
+
+        // Assert
+        Assert.Equal(25, targetDoc.PageCount);
+        Assert.Equal(1, collectionChangedCount);
+        Assert.True(targetDoc.IsModified);
+        for (int i = 0; i < 25; i++)
+        {
+            Assert.Equal(i + 1, targetDoc.Pages[i].PageNumber);
+        }
+    }
 }
