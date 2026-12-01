@@ -507,6 +507,9 @@ stateDiagram-v2
   - 未保存変更確認ダイアログおよび印刷ダイアログは、ユーザーの重要判断や作業中の誤操作を防ぐためカード外側の暗転背景クリックでは閉じず、ボタン操作またはEscキーによる明示的アクションを必須とする。
   - エラー・警告通知ダイアログ（`IsErrorDialogVisible`）は、ファイル読み込み、保存、結合、分割などの例外発生時、およびページ未選択でのエクスポートなどの操作警告時に画面前面へ表示され、重要操作の失敗や誤操作を確実にユーザーへ伝達する。ボタン操作（OK）、Enterキー、またはEscキーでのみ閉じ、カード外側の暗転背景クリックでは閉じない安全設計とする。
   - バージョン情報ダイアログは情報閲覧目的であるため、ボタン・Escキーに加えて暗転背景クリックでも軽快に閉じられる親切設計とする。
+- **遅延生成（オンデマンド・インスタンス化）アーキテクチャ**:
+  - 7種類のモーダルオーバーレイ（`SaveConfirmationOverlayControl`、`PrintDialogOverlayControl`、`ExportImagesOverlayControl`、`AboutOverlayControl`、`ErrorDialogOverlayControl`、`PrintWaitOverlayControl`、`PasswordPromptOverlayControl`）はすべて `Views/` 配下の独立した `UserControl` として分離。
+  - `MainWindow.xaml` 上では `ContentControl` + `Style.Triggers`（`DataTrigger`）により、表示フラグが `True` の間のみ `Content` および `ContentTemplate` を適用してオンデマンド生成し、非表示時は Visual Tree からアンロードすることで起動時の初期 Visual Tree 構築コストとメモリ消費を削減。
 
 ---
 
