@@ -92,6 +92,7 @@
 | **F85** | PDF操作コア / UI | 画像書き出し時のPNG出力において白背景を原則化し「背景を透過にする」オプションを追加（デフォルト白背景合成、透過PNG選択可能、JPEG連動無効化、プレビュー用紙の市松模様表示） | **完了** | Issue #243 / ImageExportService, ImageExportSettings, ExportImagesViewModel, MainWindow |
 | **F86** | UI・印刷 / パフォーマンス | 印刷の大幅高速化（Win32 GDI + PDFium 直接ベクター印刷と 24bpp 非透過 GDI ラスター印刷のハイブリッド化、「画像として印刷」オプション、インク付きページ自動ラスター切替＆ベクター失敗時自動フォールバック、即時プレビュークローズ＆1シート単位ストリーミング送信、シート進捗リアルタイム表示） | **完了** | Issue #249 / GdiPrintService, PdfiumNativePrint, GdiBitmapConverter, PrinterDevModeHelper, BackgroundPrintQueueService, PrintViewModel, MainViewModel |
 | **F87** | UI・表示設定 / PDF解析 | 見開き表示機能（単一見開き・見開き連続、表紙単独表示・左/右綴じ切替、見開き時左右独立手書き＆テキスト選択・フィット計算・UI仮想化・右綴じ左右矢印反転）および PDF 初期表示フラグ（`/PageLayout`・`/ViewerPreferences` `/Direction`）の読み込み自動反映 | **完了** | Issue #251 / PdfPageLayout, PdfReadingDirection, PdfMetadataHelper, SpreadLayoutHelper, DetailSpreadRowViewModel, DetailEditorViewModel, DetailEditorView, MainWindow |
+| **F88** | パフォーマンス / 起動 | `MainWindow.xaml` の非表示モーダルオーバーレイ7種（保存確認・印刷設定・画像書き出し・バージョン情報・エラー通知・印刷待機・パスワード入力）の `UserControl` 分離および `ContentControl` + `DataTrigger` による遅延生成・アンロード化（起動時の初期Visual Tree軽量化） | **完了** | Issue #217 / MainWindow & `*OverlayControl` (7種) |
 
 ---
 

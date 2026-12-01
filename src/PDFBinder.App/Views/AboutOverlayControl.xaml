@@ -4,10 +4,15 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d">
-    <!-- ダイアログカード（外枠は共通のモーダルカードスタイルを適用） -->
-    <Border Width="460"
-            Style="{StaticResource ModalCardBorderStyle}"
-            Padding="24">
+    <Grid Style="{StaticResource ModalBackdropGridStyle}"
+          MouseDown="OnBackdropMouseDown">
+        <!-- ダイアログカード（外枠は共通のモーダルカードスタイルを適用・本体クリック時のバブリングを抑止） -->
+        <Border Width="460"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Style="{StaticResource ModalCardBorderStyle}"
+                Padding="24"
+                MouseDown="OnCardMouseDown">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -120,5 +125,6 @@
                     Width="100"
                     Command="{Binding CloseAboutCommand}" />
         </Grid>
-    </Border>
+        </Border>
+    </Grid>
 </UserControl>
