@@ -2,11 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using PDFBinder.App.Helpers;
+using PDFBinder.App.Models;
 using PDFBinder.App.Services;
 using PDFBinder.App.ViewModels;
 using PDFBinder.Core.Models;
@@ -24,6 +27,14 @@ public partial class MainWindow : Window
     private bool _isClosingConfirmed;
     private bool _isSettingsSaved;
 
+    // ファイル選択プルダウンからのドラッグ切り離し状態
+    private DocumentSession? _dragCandidateSession;
+    private Point _dragStartScreenDip;
+    private Rect _dropdownScreenBoundsDip;
+    private bool _isDraggingDocument;
+    private Window? _dragPreviewWindow;
+    private TextBlock? _dragPreviewHintText;
+
     /// <summary>
     /// <see cref="MainWindow"/> の新しいインスタンスを初期化します。
     /// </summary>
@@ -38,6 +49,9 @@ public partial class MainWindow : Window
         var vm = new MainViewModel();
         DataContext = vm;
         vm.RequestCloseWindow = OnViewModelRequestCloseWindow;
+        vm.RequestOpenNewWindow = OnViewModelRequestOpenNewWindow;
+        vm.TryActivateOpenDocumentInOtherWindow = filePath =>
+            WindowActivationHelper.TryActivateWindowWithDocument(filePath, excludeWindow: this);
 
         CommandBindings.Add(new CommandBinding(SystemCommands.MinimizeWindowCommand, (s, e) => SystemCommands.MinimizeWindow(this)));
         CommandBindings.Add(new CommandBinding(SystemCommands.MaximizeWindowCommand, (s, e) => SystemCommands.MaximizeWindow(this)));
@@ -65,6 +79,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// ViewModel からの新規ウィンドウ作成要求を受け取り、空の新しいウィンドウを開きます。
+    /// </summary>
+    private void OnViewModelRequestOpenNewWindow()
+    {
+        App.OpenNewEmptyWindow(this);
+    }
+
+    /// <summary>
     /// キー入力を先行検知し、フォーカス位置に関わらずショートカットキーの確実な実行を制御します。
     /// </summary>
     /// <summary>
@@ -79,6 +101,13 @@ public partial class MainWindow : Window
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+
+        if (_isDraggingDocument && e.Key == Key.Escape)
+        {
+            CancelDocumentDrag();
+            e.Handled = true;
+            return;
+        }
 
         if (DataContext is not MainViewModel vm) return;
 
@@ -509,6 +538,9 @@ public partial class MainWindow : Window
 
     private void OnFileDropdownItemClick(object sender, RoutedEventArgs e)
     {
+        if (_isDraggingDocument) return;
+
+        _dragCandidateSession = null;
         if (FindName("FileDropdownToggle") is System.Windows.Controls.Primitives.ToggleButton toggle)
         {
             toggle.IsChecked = false;
@@ -517,10 +549,302 @@ public partial class MainWindow : Window
 
     private void OnFileDropdownCloseClick(object sender, RoutedEventArgs e)
     {
+        _dragCandidateSession = null;
         if (FindName("FileDropdownToggle") is System.Windows.Controls.Primitives.ToggleButton toggle)
         {
             toggle.IsChecked = false;
         }
+    }
+
+    /// <summary>
+    /// ファイル選択プルダウン項目での左ボタン押下時にドラッグ開始候補を記録します。
+    /// </summary>
+    private void OnFileDropdownItemPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: DocumentSession session } &&
+            DataContext is MainViewModel vm &&
+            vm.CanDetachDocument(session))
+        {
+            _dragCandidateSession = session;
+            _dragStartScreenDip = GetScreenPositionDip(e);
+            _dropdownScreenBoundsDip = FileDropdownPopupBorder is Visual borderVisual
+                ? GetElementScreenBoundsDip(borderVisual)
+                : Rect.Empty;
+        }
+        else
+        {
+            _dragCandidateSession = null;
+        }
+    }
+
+    /// <summary>
+    /// ファイル選択プルダウン項目でのドラッグ移動量が閾値を超えた場合、別ウィンドウ化ドラッグを開始します。
+    /// </summary>
+    private void OnFileDropdownItemPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_isDraggingDocument || _dragCandidateSession == null) return;
+
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _dragCandidateSession = null;
+            return;
+        }
+
+        var currentDip = GetScreenPositionDip(e);
+        if (WindowDropTargetHelper.HasExceededDragThreshold(
+                _dragStartScreenDip,
+                currentDip,
+                SystemParameters.MinimumHorizontalDragDistance,
+                SystemParameters.MinimumVerticalDragDistance))
+        {
+            BeginDocumentDrag(_dragCandidateSession, currentDip);
+        }
+    }
+
+    /// <summary>
+    /// ドキュメントセッションのドラッグ切り離し操作を開始し、カーソル追従プレビューを表示します。
+    /// </summary>
+    private void BeginDocumentDrag(DocumentSession session, Point currentDip)
+    {
+        _isDraggingDocument = true;
+        if (FindName("FileDropdownToggle") is ToggleButton toggle)
+        {
+            toggle.IsChecked = false;
+        }
+
+        CreateDragPreviewWindow(session, currentDip);
+        CaptureMouse();
+    }
+
+    /// <summary>
+    /// ドラッグ中の半透明フローティングプレビューウィンドウを生成して表示します。
+    /// </summary>
+    private void CreateDragPreviewWindow(DocumentSession session, Point currentDip)
+    {
+        var iconFont = TryFindResource("IconFontFamily") as FontFamily ?? FontFamily;
+        var surfaceBg = TryFindResource("SurfaceBackgroundBrush") as Brush ?? new SolidColorBrush(Color.FromRgb(37, 37, 38));
+        var accentBrush = TryFindResource("AccentBrush") as Brush ?? Brushes.DodgerBlue;
+        var textPrimary = TryFindResource("TextPrimaryBrush") as Brush ?? Brushes.White;
+        var textSecondary = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.LightGray;
+
+        _dragPreviewHintText = new TextBlock
+        {
+            Text = "新しいウィンドウで開く",
+            FontSize = 11,
+            Foreground = textSecondary,
+            Margin = new Thickness(0, 2, 0, 0)
+        };
+
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "\uE873",
+            FontFamily = iconFont,
+            FontSize = 18,
+            Foreground = accentBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        });
+
+        var textStack = new StackPanel();
+        textStack.Children.Add(new TextBlock
+        {
+            Text = session.DisplayTitle,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = textPrimary,
+            MaxWidth = 260,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        textStack.Children.Add(_dragPreviewHintText);
+        panel.Children.Add(textStack);
+
+        var card = new Border
+        {
+            Background = surfaceBg,
+            BorderBrush = accentBrush,
+            BorderThickness = new Thickness(1.5),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 8, 12, 8),
+            Opacity = 0.92,
+            Child = panel
+        };
+
+        _dragPreviewWindow = new Window
+        {
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = Brushes.Transparent,
+            Topmost = true,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            IsHitTestVisible = false,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            Content = card,
+            Left = currentDip.X + 14,
+            Top = currentDip.Y + 14
+        };
+        _dragPreviewWindow.Show();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!_isDraggingDocument || _dragPreviewWindow == null) return;
+
+        var currentDip = GetScreenPositionDip(e);
+        _dragPreviewWindow.Left = currentDip.X + 14;
+        _dragPreviewWindow.Top = currentDip.Y + 14;
+
+        if (_dragPreviewHintText != null)
+        {
+            if (WindowDropTargetHelper.IsInsideRect(currentDip, _dropdownScreenBoundsDip))
+            {
+                _dragPreviewHintText.Text = "キャンセル";
+            }
+            else if (FindOtherTargetWindow(currentDip) != null)
+            {
+                _dragPreviewHintText.Text = "このウィンドウへ移動";
+            }
+            else
+            {
+                _dragPreviewHintText.Text = "新しいウィンドウで開く";
+            }
+        }
+    }
+
+    protected override async void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        if (!_isDraggingDocument) return;
+
+        var dropPointDip = GetScreenPositionDip(e);
+        e.Handled = true;
+        await CompleteDocumentDragAsync(dropPointDip);
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (_isDraggingDocument)
+        {
+            CancelDocumentDrag();
+        }
+    }
+
+    /// <summary>
+    /// ドロップ位置に応じて、キャンセル・既存ウィンドウへの移動・新規ウィンドウ作成を実行します。
+    /// </summary>
+    private async Task CompleteDocumentDragAsync(Point dropPointDip)
+    {
+        var session = _dragCandidateSession;
+        CancelDocumentDrag();
+
+        if (session == null || DataContext is not MainViewModel vm) return;
+        if (WindowDropTargetHelper.IsInsideRect(dropPointDip, _dropdownScreenBoundsDip)) return;
+
+        var targetWindow = FindOtherTargetWindow(dropPointDip);
+        bool detached = await vm.DetachDocumentSessionAsync(session);
+        if (!detached) return;
+
+        if (targetWindow?.DataContext is MainViewModel targetVm)
+        {
+            targetVm.AttachDocumentSession(session);
+            WindowActivationHelper.BringToForeground(targetWindow);
+        }
+        else
+        {
+            App.OpenWindowWithSession(session, dropPointDip);
+        }
+    }
+
+    /// <summary>
+    /// ドキュメントドラッグ操作をキャンセルし、プレビューとマウスキャプチャを解放します。
+    /// </summary>
+    private void CancelDocumentDrag()
+    {
+        _isDraggingDocument = false;
+        _dragCandidateSession = null;
+        _dragPreviewHintText = null;
+
+        if (IsMouseCaptured)
+        {
+            ReleaseMouseCapture();
+        }
+
+        if (_dragPreviewWindow != null)
+        {
+            _dragPreviewWindow.Close();
+            _dragPreviewWindow = null;
+        }
+    }
+
+    private MainWindow? FindOtherTargetWindow(Point pointDip)
+    {
+        var entries = WindowActivationHelper.GetOpenWindows()
+            .Where(w => !ReferenceEquals(w, this))
+            .Select(w => new WindowBoundsEntry<MainWindow>(
+                w,
+                GetWindowBoundsDip(w),
+                w.IsVisible,
+                w.WindowState == WindowState.Minimized));
+
+        return WindowDropTargetHelper.FindTargetWindow(pointDip, entries);
+    }
+
+    private Point GetScreenPositionDip(MouseEventArgs e)
+    {
+        var localPos = e.GetPosition(this);
+        var physicalPos = PointToScreen(localPos);
+        var transform = GetTransformFromDevice(this);
+        return transform.Transform(physicalPos);
+    }
+
+    private static Rect GetElementScreenBoundsDip(Visual visual)
+    {
+        if (visual is not FrameworkElement fe || !fe.IsVisible) return Rect.Empty;
+
+        try
+        {
+            var topLeftPhysical = fe.PointToScreen(new Point(0, 0));
+            var bottomRightPhysical = fe.PointToScreen(new Point(fe.ActualWidth, fe.ActualHeight));
+            var transform = GetTransformFromDevice(visual);
+            var topLeft = transform.Transform(topLeftPhysical);
+            var bottomRight = transform.Transform(bottomRightPhysical);
+            return new Rect(topLeft, bottomRight);
+        }
+        catch
+        {
+            return Rect.Empty;
+        }
+    }
+
+    private static Rect GetWindowBoundsDip(MainWindow window)
+    {
+        if (!window.IsVisible || window.WindowState == WindowState.Minimized) return Rect.Empty;
+
+        try
+        {
+            var topLeftPhysical = window.PointToScreen(new Point(0, 0));
+            var transform = GetTransformFromDevice(window);
+            var topLeft = transform.Transform(topLeftPhysical);
+            double width = window.ActualWidth > 0 ? window.ActualWidth : window.Width;
+            double height = window.ActualHeight > 0 ? window.ActualHeight : window.Height;
+            return new Rect(topLeft.X, topLeft.Y, width, height);
+        }
+        catch
+        {
+            return new Rect(window.Left, window.Top, window.ActualWidth, window.ActualHeight);
+        }
+    }
+
+    private static Matrix GetTransformFromDevice(Visual visual)
+    {
+        return PresentationSource.FromVisual(visual)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
     }
 
     /// <summary>
