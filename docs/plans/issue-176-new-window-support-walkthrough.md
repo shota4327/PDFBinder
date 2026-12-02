@@ -22,9 +22,13 @@ Issue #176 の要件に基づき、複数ウィンドウでのドキュメント
 - [Directory.Build.props](file:///c:/Git/PDFBinder/Directory.Build.props) を `0.19.2` → `0.20.0` に更新し、[CHANGELOG.md](file:///c:/Git/PDFBinder/CHANGELOG.md)、[basic_design.md](file:///c:/Git/PDFBinder/docs/basic_design.md)、[README.md](file:///c:/Git/PDFBinder/README.md)、[PROJECT.md](file:///c:/Git/PDFBinder/docs/PROJECT.md) を最新化しました。
 - [WindowDropTargetHelperTests.cs](file:///c:/Git/PDFBinder/tests/PDFBinder.Tests/Helpers/WindowDropTargetHelperTests.cs) および [MainViewModelMultiWindowTests.cs](file:///c:/Git/PDFBinder/tests/PDFBinder.Tests/ViewModels/MainViewModelMultiWindowTests.cs) を追加しました。
 
-### 5. 実機フィードバックに基づくプルダウンドラッグ方式の修正
-- 初回実装では `Popup` を閉じた直後の `MainWindow.CaptureMouse()` がポップアップ終了処理と競合して即座にキャプチャ解除され、また `FileDropdownItemButtonStyle` がフォーカス奪取して `StaysOpen="False"` のポップアップが押下瞬間に閉じる問題がありました。
-- [App.xaml](file:///c:/Git/PDFBinder/src/PDFBinder.App/App.xaml) の `FileDropdownItemButtonStyle` に `Focusable="False"` を追加し、[MainWindow.xaml](file:///c:/Git/PDFBinder/src/PDFBinder.App/MainWindow.xaml) / [MainWindow.xaml.cs](file:///c:/Git/PDFBinder/src/PDFBinder.App/MainWindow.xaml.cs) を項目側マウスキャプチャ＋`DragDrop.DoDragDrop`（OLE ドラッグ＆ドロップ）＋`GetCursorPos`（DIP 変換）方式へ修正しました。これにより押下瞬間にプルダウンが閉じず、閾値未満のクリックでは通常のタブ切り替え、閾値以上のドラッグでは別ウィンドウ化・他ウィンドウ移動が確実に動作します。
+### 5. 実機フィードバックに基づくプルダウンドラッグ方式および複数ウィンドウ PDFium 排他制御の修正
+- **プルダウン切り替えの復帰とドラッグ判定の安定化**:
+  - [App.xaml](file:///c:/Git/PDFBinder/src/PDFBinder.App/App.xaml) の `FileDropdownItemButtonStyle` に `Focusable="False"` を設定しつつ、[MainWindow.xaml](file:///c:/Git/PDFBinder/src/PDFBinder.App/MainWindow.xaml) / [MainWindow.xaml.cs](file:///c:/Git/PDFBinder/src/PDFBinder.App/MainWindow.xaml.cs) では `PreviewMouseLeftButtonDown` で `e.Handled = true` や独自キャプチャを行わず、ボタン本来のクリックによるファイル切り替えを完全に維持しました。
+  - ドラッグ開始閾値を 10 DIP 以上とし、閾値超過時のみボタンのキャプチャ解除（クリック抑止）→ `DragDrop.DoDragDrop`（ダミーペイロード）→ 終了後に `Dispatcher.InvokeAsync` で遅延して切り離し・ウィンドウ生成を行うよう修正しました。
+- **複数ウィンドウ同時レンダリングによるフリーズ・異常終了の解消**:
+  - [PdfiumRenderer.cs](file:///c:/Git/PDFBinder/src/PDFBinder.Core/Services/PdfiumRenderer.cs) の `PriorityAsyncLock` がインスタンス固有だったため、別ウィンドウ切り離し直後に元ウィンドウと新ウィンドウの2つの `PdfiumRenderer` が非スレッドセーフな `DocLib.Instance`（`pdfium.dll`）へ同時アクセスしてネイティブクラッシュ・フリーズを引き起こしていました。ロックをプロセス共有の `static`（`SharedRenderLock`）へ変更し、複数ウィンドウ間でも PDFium 呼び出しを厳格に直列化しました。
+  - [MainViewModel.cs](file:///c:/Git/PDFBinder/src/PDFBinder.App/ViewModels/MainViewModel.cs) の切り離し・クローズ処理で対象セッション自身の動的レンダリングも確実にキャンセルするようにし、[PdfiumRendererTests.cs](file:///c:/Git/PDFBinder/tests/PDFBinder.Tests/PdfiumRendererTests.cs) および [MainViewModelMultiWindowTests.cs](file:///c:/Git/PDFBinder/tests/PDFBinder.Tests/ViewModels/MainViewModelMultiWindowTests.cs) に回帰テストを追加しました。
 
 ---
 
@@ -32,7 +36,7 @@ Issue #176 の要件に基づき、複数ウィンドウでのドキュメント
 
 ### 自動テスト (`dotnet test`)
 - 実行コマンド: `dotnet test`
-- 結果: **全 855 件合格（失敗: 0、スキップ: 0）**
+- 結果: **全 857 件合格（失敗: 0、スキップ: 0）**
 
 ### ビルド検証 (`dotnet build`)
 - 実行コマンド: `dotnet build`

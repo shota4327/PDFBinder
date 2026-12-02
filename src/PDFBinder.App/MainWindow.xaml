@@ -155,6 +155,7 @@
                     <Popup x:Name="FileDropdownPopup"
                            IsOpen="{Binding IsChecked, ElementName=FileDropdownToggle, Mode=TwoWay}"
                            StaysOpen="False"
+                           Closed="OnFileDropdownPopupClosed"
                            PlacementTarget="{Binding ElementName=FileDropdownToggle}"
                            Placement="Custom"
                            CustomPopupPlacementCallback="OnFileDropdownPopupPlacement"
@@ -186,7 +187,6 @@
                                                         CommandParameter="{Binding}"
                                                         Click="OnFileDropdownItemClick"
                                                         PreviewMouseLeftButtonDown="OnFileDropdownItemPreviewMouseLeftButtonDown"
-                                                        PreviewMouseLeftButtonUp="OnFileDropdownItemPreviewMouseLeftButtonUp"
                                                         PreviewMouseMove="OnFileDropdownItemPreviewMouseMove"
                                                         ToolTip="{Binding FullPathOrTitle}">
                                                     <Grid HorizontalAlignment="Stretch">

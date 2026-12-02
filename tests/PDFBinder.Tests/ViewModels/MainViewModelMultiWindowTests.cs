@@ -154,4 +154,26 @@ public class MainViewModelMultiWindowTests
         Assert.Empty(vm.Documents);
         Assert.Equal(0, service.LoadCount);
     }
+
+    [Fact]
+    public async Task SwitchDocumentCommand_SwitchesActiveSessionBetweenOpenDocuments()
+    {
+        var vm = new MainViewModel(pdfService: new StubPdfService());
+        await vm.OpenSingleDocumentAsync(@"C:\Docs\DocA.pdf");
+        var sessionA = vm.ActiveSession!;
+        await vm.OpenSingleDocumentAsync(@"C:\Docs\DocB.pdf");
+        var sessionB = vm.ActiveSession!;
+
+        Assert.Same(sessionB, vm.ActiveSession);
+
+        vm.SwitchDocumentCommand.Execute(sessionA);
+        Assert.Same(sessionA, vm.ActiveSession);
+        Assert.True(sessionA.IsActive);
+        Assert.False(sessionB.IsActive);
+
+        vm.SwitchDocumentCommand.Execute(sessionB);
+        Assert.Same(sessionB, vm.ActiveSession);
+        Assert.True(sessionB.IsActive);
+        Assert.False(sessionA.IsActive);
+    }
 }

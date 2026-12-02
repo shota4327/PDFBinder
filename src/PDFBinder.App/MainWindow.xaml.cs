@@ -30,6 +30,7 @@ public partial class MainWindow : Window
 
     // ファイル選択プルダウンからのドラッグ切り離し状態
     private const string DocumentDragDataFormat = "PDFBinder.DocumentSessionDrag";
+    private const double DocumentDragThresholdDip = 10.0;
     private DocumentSession? _dragCandidateSession;
     private Point _dragStartScreenDip;
     private Rect _dropdownScreenBoundsDip;
@@ -562,12 +563,21 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnFileDropdownPopupClosed(object? sender, EventArgs e)
+    {
+        if (!_isDraggingDocument)
+        {
+            _dragCandidateSession = null;
+        }
+    }
+
     /// <summary>
-    /// ファイル選択プルダウン項目での左ボタン押下時にドラッグ開始候補を記録し、マウスをキャプチャします。
+    /// ファイル選択プルダウン項目での左ボタン押下時にドラッグ開始候補を記録します。
+    /// 通常クリックによるファイル切り替えを妨げないよう、ボタン本来のクリック処理には干渉しません。
     /// </summary>
     private void OnFileDropdownItemPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: DocumentSession session } element &&
+        if (sender is FrameworkElement { DataContext: DocumentSession session } &&
             DataContext is MainViewModel vm &&
             vm.CanDetachDocument(session))
         {
@@ -576,8 +586,6 @@ public partial class MainWindow : Window
             _dropdownScreenBoundsDip = FileDropdownPopupBorder is Visual borderVisual
                 ? GetElementScreenBoundsDip(borderVisual)
                 : Rect.Empty;
-            element.CaptureMouse();
-            e.Handled = true;
         }
         else
         {
@@ -586,70 +594,42 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// ドラッグ閾値を超えずに左ボタンが離された場合は、通常のドキュメント切り替えを実行します。
-    /// </summary>
-    private void OnFileDropdownItemPreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        if (sender is UIElement element && element.IsMouseCaptured)
-        {
-            element.ReleaseMouseCapture();
-        }
-
-        if (_dragCandidateSession != null && !_isDraggingDocument)
-        {
-            var session = _dragCandidateSession;
-            _dragCandidateSession = null;
-
-            if (DataContext is MainViewModel vm)
-            {
-                vm.SwitchDocumentCommand.Execute(session);
-            }
-
-            if (FindName("FileDropdownToggle") is ToggleButton toggle)
-            {
-                toggle.IsChecked = false;
-            }
-            e.Handled = true;
-        }
-    }
-
-    /// <summary>
     /// ファイル選択プルダウン項目でのドラッグ移動量が閾値を超えた場合、OLE ドラッグ＆ドロップを開始します。
     /// </summary>
-    private async void OnFileDropdownItemPreviewMouseMove(object sender, MouseEventArgs e)
+    private void OnFileDropdownItemPreviewMouseMove(object sender, MouseEventArgs e)
     {
         if (_isDraggingDocument || _dragCandidateSession == null) return;
 
         if (e.LeftButton != MouseButtonState.Pressed)
         {
-            if (sender is UIElement el && el.IsMouseCaptured)
-            {
-                el.ReleaseMouseCapture();
-            }
             _dragCandidateSession = null;
             return;
         }
 
         var currentDip = GetCursorPositionDip();
+        double thresholdX = Math.Max(DocumentDragThresholdDip, SystemParameters.MinimumHorizontalDragDistance);
+        double thresholdY = Math.Max(DocumentDragThresholdDip, SystemParameters.MinimumVerticalDragDistance);
+
         if (WindowDropTargetHelper.HasExceededDragThreshold(
                 _dragStartScreenDip,
                 currentDip,
-                SystemParameters.MinimumHorizontalDragDistance,
-                SystemParameters.MinimumVerticalDragDistance))
+                thresholdX,
+                thresholdY))
         {
+            var session = _dragCandidateSession;
             if (sender is UIElement el && el.IsMouseCaptured)
             {
                 el.ReleaseMouseCapture();
             }
             e.Handled = true;
-            await BeginDocumentDragAsync(_dragCandidateSession, currentDip);
+            BeginDocumentDrag(session, currentDip);
         }
     }
 
     /// <summary>
     /// ドキュメントセッションのドラッグ切り離し操作（OLE DoDragDrop）を実行します。
     /// </summary>
-    private async Task BeginDocumentDragAsync(DocumentSession session, Point currentDip)
+    private void BeginDocumentDrag(DocumentSession session, Point currentDip)
     {
         _isDraggingDocument = true;
         _isDocumentDragCancelled = false;
@@ -666,7 +646,7 @@ public partial class MainWindow : Window
 
         try
         {
-            var data = new DataObject(DocumentDragDataFormat, session);
+            var data = new DataObject(DocumentDragDataFormat, string.Empty);
             DragDrop.DoDragDrop(this, data, DragDropEffects.Move);
         }
         finally
@@ -685,7 +665,10 @@ public partial class MainWindow : Window
 
         if (!_isDocumentDragCancelled)
         {
-            await CompleteDocumentDragAsync(session, GetCursorPositionDip());
+            var dropPointDip = GetCursorPositionDip();
+            _ = Dispatcher.InvokeAsync(
+                async () => await CompleteDocumentDragAsync(session, dropPointDip),
+                System.Windows.Threading.DispatcherPriority.Normal);
         }
     }
 

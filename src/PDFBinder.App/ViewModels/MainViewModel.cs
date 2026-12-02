@@ -905,6 +905,7 @@ public partial class MainViewModel : ObservableObject
 
         await CancelAndAwaitThumbnailsAsync();
         DetailEditor?.CancelDynamicRender();
+        session.DetailEditor.CancelDynamicRender();
 
         int targetIndex = Documents.IndexOf(session);
         bool wasActive = (ActiveSession == session);
@@ -1025,6 +1026,7 @@ public partial class MainViewModel : ObservableObject
         // 進行中のバックグラウンドサムネイルタスクを安全に中断・待機
         await CancelAndAwaitThumbnailsAsync();
         DetailEditor?.CancelDynamicRender();
+        target.DetailEditor.CancelDynamicRender();
 
         int targetIndex = Documents.IndexOf(target);
         bool wasActive = (ActiveSession == target);
