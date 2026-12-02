@@ -22,6 +22,10 @@ Issue #176 の要件に基づき、複数ウィンドウでのドキュメント
 - [Directory.Build.props](file:///c:/Git/PDFBinder/Directory.Build.props) を `0.19.2` → `0.20.0` に更新し、[CHANGELOG.md](file:///c:/Git/PDFBinder/CHANGELOG.md)、[basic_design.md](file:///c:/Git/PDFBinder/docs/basic_design.md)、[README.md](file:///c:/Git/PDFBinder/README.md)、[PROJECT.md](file:///c:/Git/PDFBinder/docs/PROJECT.md) を最新化しました。
 - [WindowDropTargetHelperTests.cs](file:///c:/Git/PDFBinder/tests/PDFBinder.Tests/Helpers/WindowDropTargetHelperTests.cs) および [MainViewModelMultiWindowTests.cs](file:///c:/Git/PDFBinder/tests/PDFBinder.Tests/ViewModels/MainViewModelMultiWindowTests.cs) を追加しました。
 
+### 5. 実機フィードバックに基づくプルダウンドラッグ方式の修正
+- 初回実装では `Popup` を閉じた直後の `MainWindow.CaptureMouse()` がポップアップ終了処理と競合して即座にキャプチャ解除され、また `FileDropdownItemButtonStyle` がフォーカス奪取して `StaysOpen="False"` のポップアップが押下瞬間に閉じる問題がありました。
+- [App.xaml](file:///c:/Git/PDFBinder/src/PDFBinder.App/App.xaml) の `FileDropdownItemButtonStyle` に `Focusable="False"` を追加し、[MainWindow.xaml](file:///c:/Git/PDFBinder/src/PDFBinder.App/MainWindow.xaml) / [MainWindow.xaml.cs](file:///c:/Git/PDFBinder/src/PDFBinder.App/MainWindow.xaml.cs) を項目側マウスキャプチャ＋`DragDrop.DoDragDrop`（OLE ドラッグ＆ドロップ）＋`GetCursorPos`（DIP 変換）方式へ修正しました。これにより押下瞬間にプルダウンが閉じず、閾値未満のクリックでは通常のタブ切り替え、閾値以上のドラッグでは別ウィンドウ化・他ウィンドウ移動が確実に動作します。
+
 ---
 
 ## 検証結果

@@ -186,6 +186,7 @@
                                                         CommandParameter="{Binding}"
                                                         Click="OnFileDropdownItemClick"
                                                         PreviewMouseLeftButtonDown="OnFileDropdownItemPreviewMouseLeftButtonDown"
+                                                        PreviewMouseLeftButtonUp="OnFileDropdownItemPreviewMouseLeftButtonUp"
                                                         PreviewMouseMove="OnFileDropdownItemPreviewMouseMove"
                                                         ToolTip="{Binding FullPathOrTitle}">
                                                     <Grid HorizontalAlignment="Stretch">
