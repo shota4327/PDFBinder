@@ -55,6 +55,7 @@
             <SolidColorBrush x:Key="ControlHoverBrush" Color="#3E3E40" />
             <SolidColorBrush x:Key="ControlPressedBrush" Color="#4E4E50" />
             <SolidColorBrush x:Key="SelectedItemBrush" Color="#094771" />
+            <SolidColorBrush x:Key="ActiveDropdownRowBrush" Color="#243442" />
             <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#424242" />
             <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="#4F4F4F" />
             <SolidColorBrush x:Key="ScrollBarThumbPressedBrush" Color="#686868" />
@@ -470,6 +471,10 @@
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                             <ControlTemplate.Triggers>
+                                <DataTrigger Binding="{Binding HasMultipleOpenDocuments}" Value="True">
+                                    <Setter TargetName="border" Property="Background" Value="{StaticResource SurfaceSecondaryBrush}" />
+                                    <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource SurfaceBorderBrush}" />
+                                </DataTrigger>
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="border" Property="Background" Value="{StaticResource ControlHoverBrush}" />
                                     <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource SurfaceBorderBrush}" />

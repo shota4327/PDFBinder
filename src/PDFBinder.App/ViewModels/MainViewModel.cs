@@ -62,6 +62,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>開いているドキュメントが存在するかどうか</summary>
     public bool HasOpenDocuments => Documents.Count > 0 && ActiveSession != null;
 
+    /// <summary>複数ドキュメントを開いているかどうか（2件以上）</summary>
+    public bool HasMultipleOpenDocuments => Documents.Count > 1;
+
+    /// <summary>他に開いているドキュメント数を示すバッジ文字列（例: "+2"）。1件以下の場合は空文字。</summary>
+    public string AdditionalOpenDocumentsBadgeText => Documents.Count > 1
+        ? $"+{Documents.Count - 1}"
+        : string.Empty;
+
     /// <summary>タイトルバーに表示するウィンドウタイトル</summary>
     public string WindowTitle => ActiveSession != null
         ? $"{ActiveSession.DisplayTitle} - PDF Binder"
@@ -593,6 +601,8 @@ public partial class MainViewModel : ObservableObject
         Documents.CollectionChanged += (s, e) =>
         {
             OnPropertyChanged(nameof(HasOpenDocuments));
+            OnPropertyChanged(nameof(HasMultipleOpenDocuments));
+            OnPropertyChanged(nameof(AdditionalOpenDocumentsBadgeText));
             OnPropertyChanged(nameof(WindowTitle));
         };
     }

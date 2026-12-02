@@ -144,6 +144,19 @@
                                        TextTrimming="CharacterEllipsis"
                                        MaxWidth="420"
                                        VerticalAlignment="Center" />
+                            <!-- 複数ファイル時のみ表示する他ファイル件数バッジ（例: +2） -->
+                            <Border Background="{StaticResource SelectedItemBrush}"
+                                    CornerRadius="8"
+                                    Padding="6,1"
+                                    Margin="6,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasMultipleOpenDocuments, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="{Binding AdditionalOpenDocumentsBadgeText}"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </Border>
                             <TextBlock Text="&#xE5CF;" FontFamily="{StaticResource IconFontFamily}"
                                        FontSize="16" Margin="4,0,0,0"
                                        VerticalAlignment="Center"
@@ -174,48 +187,60 @@
                                 <ItemsControl ItemsSource="{Binding Documents}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Grid Margin="1,2">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
+                                            <Border CornerRadius="4" Margin="1,2">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="Transparent" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                <Setter Property="Background" Value="{StaticResource ActiveDropdownRowBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
 
-                                                <!-- ファイル選択ボタン -->
-                                                <Button Grid.Column="0"
-                                                        Style="{StaticResource FileDropdownItemButtonStyle}"
-                                                        Command="{Binding DataContext.SwitchDocumentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                        CommandParameter="{Binding}"
-                                                        Click="OnFileDropdownItemClick"
-                                                        PreviewMouseLeftButtonDown="OnFileDropdownItemPreviewMouseLeftButtonDown"
-                                                        PreviewMouseMove="OnFileDropdownItemPreviewMouseMove"
-                                                        ToolTip="{Binding FullPathOrTitle}">
-                                                    <Grid HorizontalAlignment="Stretch">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="22" />
-                                                            <ColumnDefinition Width="*" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <!-- アクティブチェックマーク -->
-                                                        <TextBlock Grid.Column="0" Text="&#xE876;" FontFamily="{StaticResource IconFontFamily}" FontSize="14"
-                                                                   Foreground="{StaticResource AccentBrush}"
-                                                                   HorizontalAlignment="Left" VerticalAlignment="Center"
-                                                                   Visibility="{Binding IsActive, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                                        <!-- ファイル名（変更時は * 付き） -->
-                                                        <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}"
-                                                                   FontSize="12" Foreground="{StaticResource TextPrimaryBrush}"
-                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="2,0,4,0" />
-                                                    </Grid>
-                                                </Button>
+                                                    <!-- ファイル選択ボタン -->
+                                                    <Button Grid.Column="0"
+                                                            Style="{StaticResource FileDropdownItemButtonStyle}"
+                                                            Command="{Binding DataContext.SwitchDocumentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            Click="OnFileDropdownItemClick"
+                                                            PreviewMouseLeftButtonDown="OnFileDropdownItemPreviewMouseLeftButtonDown"
+                                                            PreviewMouseMove="OnFileDropdownItemPreviewMouseMove"
+                                                            ToolTip="{Binding FullPathOrTitle}">
+                                                        <Grid HorizontalAlignment="Stretch">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="22" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <!-- アクティブチェックマーク -->
+                                                            <TextBlock Grid.Column="0" Text="&#xE876;" FontFamily="{StaticResource IconFontFamily}" FontSize="14"
+                                                                       Foreground="{StaticResource AccentBrush}"
+                                                                       HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                                       Visibility="{Binding IsActive, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                                            <!-- ファイル名（変更時は * 付き） -->
+                                                            <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}"
+                                                                       FontSize="12" Foreground="{StaticResource TextPrimaryBrush}"
+                                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="2,0,4,0" />
+                                                        </Grid>
+                                                    </Button>
 
-                                                <!-- 個別閉じるボタン（×） -->
-                                                <Button Grid.Column="1"
-                                                        Style="{StaticResource ItemCloseButtonStyle}"
-                                                        Command="{Binding DataContext.CloseDocumentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                        CommandParameter="{Binding}"
-                                                        Click="OnFileDropdownCloseClick"
-                                                        ToolTip="閉じる">
-                                                    <TextBlock Text="&#xE5CD;" FontFamily="{StaticResource IconFontFamily}" FontSize="12" />
-                                                </Button>
-                                            </Grid>
+                                                    <!-- 個別閉じるボタン（×） -->
+                                                    <Button Grid.Column="1"
+                                                            Style="{StaticResource ItemCloseButtonStyle}"
+                                                            Command="{Binding DataContext.CloseDocumentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            Click="OnFileDropdownCloseClick"
+                                                            ToolTip="閉じる">
+                                                        <TextBlock Text="&#xE5CD;" FontFamily="{StaticResource IconFontFamily}" FontSize="12" />
+                                                    </Button>
+                                                </Grid>
+                                            </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
