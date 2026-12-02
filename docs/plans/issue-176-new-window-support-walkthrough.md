@@ -29,9 +29,9 @@ Issue #176 の要件に基づき、複数ウィンドウでのドキュメント
 - **複数ウィンドウ同時レンダリングによるフリーズ・異常終了の解消**:
   - [PdfiumRenderer.cs](file:///c:/Git/PDFBinder/src/PDFBinder.Core/Services/PdfiumRenderer.cs) の `PriorityAsyncLock` がインスタンス固有だったため、別ウィンドウ切り離し直後に元ウィンドウと新ウィンドウの2つの `PdfiumRenderer` が非スレッドセーフな `DocLib.Instance`（`pdfium.dll`）へ同時アクセスしてネイティブクラッシュ・フリーズを引き起こしていました。ロックをプロセス共有の `static`（`SharedRenderLock`）へ変更し、複数ウィンドウ間でも PDFium 呼び出しを厳格に直列化しました。
   - [MainViewModel.cs](file:///c:/Git/PDFBinder/src/PDFBinder.App/ViewModels/MainViewModel.cs) の切り離し・クローズ処理で対象セッション自身の動的レンダリングも確実にキャンセルするようにし、[PdfiumRendererTests.cs](file:///c:/Git/PDFBinder/tests/PDFBinder.Tests/PdfiumRendererTests.cs) および [MainViewModelMultiWindowTests.cs](file:///c:/Git/PDFBinder/tests/PDFBinder.Tests/ViewModels/MainViewModelMultiWindowTests.cs) に回帰テストを追加しました。
-- **ウィンドウ外ドロップ時の即時反映対応**:
-  - ポップアップ閉鎖時のキャプチャ解放と `DragDrop.DoDragDrop` 開始が競合してウィンドウ外でのマウス解放が即座に検知されない問題を解消するため、ポップアップ閉鎖後に `DispatcherPriority.Input` で `DoDragDrop` を開始する構成へ変更しました。
-  - プレビューウィンドウへ Win32 `WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` を付与し、さらにドラッグ中の `DispatcherTimer` 監視（30ms）と `GetAsyncKeyState` / `PostMessage` により、デスクトップや他アプリ・権限昇格ウィンドウ上でマウスを離した場合でも即座にドロップ完了・新規ウィンドウ作成が行われるようにしました。
+- **ドラッグ追跡の軽量タイマー化およびプレビュー確実破棄対応**:
+  - OLE `DragDrop.DoDragDrop` のネストされたモーダルループとポップアップ終了処理・ウィンドウ外マウス解放の競合により、ウィンドウ外ドロップ遅延やプレビュー表示（`キャンセル` 等）が残存する問題を根本解消するため、OLE ドラッグを廃止しました。
+  - [MainWindow.xaml.cs](file:///c:/Git/PDFBinder/src/PDFBinder.App/MainWindow.xaml.cs) にて、`GetCursorPos` と `GetAsyncKeyState`（左利きマウスの左右ボタン入れ替え `SystemParameters.SwapButtons` にも対応、`Esc` キーによるキャンセル対応）を 16ms 間隔の `DispatcherTimer` で追跡する構成へ刷新し、ボタン解放・`Esc` 押下・ウィンドウ終了時に `StopDocumentDragTracking()` でタイマー停止とプレビューウィンドウの `Hide()` + `Close()` を即座に実行するようにしました。
 
 ---
 

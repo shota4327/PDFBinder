@@ -31,15 +31,14 @@ public partial class MainWindow : Window
     private bool _isSettingsSaved;
 
     // ファイル選択プルダウンからのドラッグ切り離し状態
-    private const string DocumentDragDataFormat = "PDFBinder.DocumentSessionDrag";
     private const double DocumentDragThresholdDip = 10.0;
     private DocumentSession? _dragCandidateSession;
     private Point _dragStartScreenDip;
     private Rect _dropdownScreenBoundsDip;
     private bool _isDraggingDocument;
-    private bool _isDocumentDragCancelled;
     private Window? _dragPreviewWindow;
     private TextBlock? _dragPreviewHintText;
+    private DispatcherTimer? _dragTrackingTimer;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint
@@ -55,16 +54,14 @@ public partial class MainWindow : Window
     private static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll")]
-    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll")]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
     private const int VkLbutton = 0x01;
-    private const uint WmMouseMove = 0x0200;
+    private const int VkRbutton = 0x02;
+    private const int VkEscape = 0x1B;
     private const int GwlExStyle = -20;
     private const int WsExTransparent = 0x00000020;
     private const int WsExToolWindow = 0x00000080;
@@ -648,12 +645,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// ポップアップ閉鎖完了後にドキュメントセッションの OLE ドラッグ＆ドロップを開始します。
+    /// ポップアップを閉じ、タイマーベースの軽量ドラッグ追跡を開始します。
+    /// OLE のモーダルループやマウスキャプチャに依存しないため、ウィンドウ内外問わずボタン解放を即座に検知します。
     /// </summary>
     private void BeginDocumentDrag(DocumentSession session, Point currentDip)
     {
+        StopDocumentDragTracking();
+
         _isDraggingDocument = true;
-        _isDocumentDragCancelled = false;
         _dragCandidateSession = null;
 
         if (FindName("FileDropdownToggle") is ToggleButton toggle)
@@ -661,18 +660,7 @@ public partial class MainWindow : Window
             toggle.IsChecked = false;
         }
 
-        // ポップアップ側のマウスキャプチャ解放を完全に完了させてから OLE ドラッグを開始する
-        _ = Dispatcher.InvokeAsync(
-            () => RunDocumentDrag(session),
-            DispatcherPriority.Input);
-    }
-
-    /// <summary>
-    /// OLE DoDragDrop を実行し、ウィンドウ外でのボタン解放も即座に検知して完了処理へ移行します。
-    /// </summary>
-    private void RunDocumentDrag(DocumentSession session)
-    {
-        if (!IsLeftMouseButtonDown())
+        if (!IsPrimaryMouseButtonDown())
         {
             _isDraggingDocument = false;
             var dropPointDip = GetCursorPositionDip();
@@ -682,57 +670,86 @@ public partial class MainWindow : Window
             return;
         }
 
-        var currentDip = GetCursorPositionDip();
         CreateDragPreviewWindow(session, currentDip);
+        UpdateDragPreviewPositionAndHint(currentDip);
 
-        var hwnd = new WindowInteropHelper(this).Handle;
-        var dragWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
-        dragWatchTimer.Tick += (_, _) =>
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        timer.Tick += async (_, _) => await OnDocumentDragTrackingTickAsync(session);
+        _dragTrackingTimer = timer;
+        timer.Start();
+    }
+
+    /// <summary>
+    /// ドラッグ追跡中のフレームごとの位置更新・Escキャンセル・ボタン解放完了を処理します。
+    /// </summary>
+    private async Task OnDocumentDragTrackingTickAsync(DocumentSession session)
+    {
+        if (!_isDraggingDocument)
         {
-            UpdateDragPreviewPositionAndHint(GetCursorPositionDip());
-            if (!IsLeftMouseButtonDown() && hwnd != IntPtr.Zero)
-            {
-                // ウィンドウ外や権限昇格ウィンドウ上で離された場合も OLE ループを即座に起床させる
-                PostMessage(hwnd, WmMouseMove, IntPtr.Zero, IntPtr.Zero);
-            }
-        };
-
-        GiveFeedback += OnDocumentDragGiveFeedback;
-        QueryContinueDrag += OnDocumentDragQueryContinueDrag;
-        dragWatchTimer.Start();
-
-        try
-        {
-            var data = new DataObject(DocumentDragDataFormat, string.Empty);
-            DragDrop.DoDragDrop(this, data, DragDropEffects.Move);
+            StopDocumentDragTracking();
+            return;
         }
-        finally
-        {
-            dragWatchTimer.Stop();
-            GiveFeedback -= OnDocumentDragGiveFeedback;
-            QueryContinueDrag -= OnDocumentDragQueryContinueDrag;
 
-            if (_dragPreviewWindow != null)
-            {
-                _dragPreviewWindow.Close();
-                _dragPreviewWindow = null;
-            }
+        if (IsEscapeKeyDown())
+        {
+            StopDocumentDragTracking();
+            return;
+        }
+
+        var currentDip = GetCursorPositionDip();
+        if (!IsPrimaryMouseButtonDown())
+        {
+            StopDocumentDragTracking();
+            await CompleteDocumentDragAsync(session, currentDip);
+            return;
+        }
+
+        UpdateDragPreviewPositionAndHint(currentDip);
+    }
+
+    /// <summary>
+    /// ドラッグ追跡タイマーとフローティングプレビューウィンドウを確実に停止・破棄します。
+    /// </summary>
+    private void StopDocumentDragTracking()
+    {
+        _isDraggingDocument = false;
+
+        if (_dragTrackingTimer != null)
+        {
+            _dragTrackingTimer.Stop();
+            _dragTrackingTimer = null;
+        }
+
+        if (_dragPreviewWindow != null)
+        {
+            var preview = _dragPreviewWindow;
+            _dragPreviewWindow = null;
             _dragPreviewHintText = null;
-            _isDraggingDocument = false;
+            try
+            {
+                preview.Hide();
+                preview.Close();
+            }
+            catch
+            {
+                // 既に閉じられている場合は無視
+            }
         }
-
-        if (!_isDocumentDragCancelled)
+        else
         {
-            var dropPointDip = GetCursorPositionDip();
-            _ = Dispatcher.InvokeAsync(
-                async () => await CompleteDocumentDragAsync(session, dropPointDip),
-                DispatcherPriority.Normal);
+            _dragPreviewHintText = null;
         }
     }
 
-    private static bool IsLeftMouseButtonDown()
+    private static bool IsPrimaryMouseButtonDown()
     {
-        return (GetAsyncKeyState(VkLbutton) & 0x8000) != 0;
+        int primaryKey = SystemParameters.SwapButtons ? VkRbutton : VkLbutton;
+        return (GetAsyncKeyState(primaryKey) & 0x8000) != 0;
+    }
+
+    private static bool IsEscapeKeyDown()
+    {
+        return (GetAsyncKeyState(VkEscape) & 0x8000) != 0;
     }
 
     private void UpdateDragPreviewPositionAndHint(Point currentDip)
@@ -757,29 +774,6 @@ public partial class MainWindow : Window
             {
                 _dragPreviewHintText.Text = "新しいウィンドウで開く";
             }
-        }
-    }
-
-    private void OnDocumentDragGiveFeedback(object sender, GiveFeedbackEventArgs e)
-    {
-        UpdateDragPreviewPositionAndHint(GetCursorPositionDip());
-        e.UseDefaultCursors = false;
-        Mouse.SetCursor(Cursors.Arrow);
-        e.Handled = true;
-    }
-
-    private void OnDocumentDragQueryContinueDrag(object sender, QueryContinueDragEventArgs e)
-    {
-        if (e.EscapePressed)
-        {
-            _isDocumentDragCancelled = true;
-            e.Action = DragAction.Cancel;
-            e.Handled = true;
-        }
-        else if (!e.KeyStates.HasFlag(DragDropKeyStates.LeftMouseButton) || !IsLeftMouseButtonDown())
-        {
-            e.Action = DragAction.Drop;
-            e.Handled = true;
         }
     }
 
@@ -841,7 +835,7 @@ public partial class MainWindow : Window
             Child = panel
         };
 
-        _dragPreviewWindow = new Window
+        var previewWindow = new Window
         {
             WindowStyle = WindowStyle.None,
             AllowsTransparency = true,
@@ -855,16 +849,17 @@ public partial class MainWindow : Window
             Left = currentDip.X + 14,
             Top = currentDip.Y + 14
         };
-        _dragPreviewWindow.SourceInitialized += (_, _) =>
+        previewWindow.SourceInitialized += (_, _) =>
         {
-            var previewHwnd = new WindowInteropHelper(_dragPreviewWindow).Handle;
+            var previewHwnd = new WindowInteropHelper(previewWindow).Handle;
             if (previewHwnd != IntPtr.Zero)
             {
                 int exStyle = GetWindowLong(previewHwnd, GwlExStyle);
                 SetWindowLong(previewHwnd, GwlExStyle, exStyle | WsExTransparent | WsExToolWindow | WsExNoActivate);
             }
         };
-        _dragPreviewWindow.Show();
+        _dragPreviewWindow = previewWindow;
+        previewWindow.Show();
     }
 
     /// <summary>
@@ -978,6 +973,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
+        StopDocumentDragTracking();
         SaveWindowSettings();
         if (_displayProfileService is IDisposable disposableProfileService)
         {
