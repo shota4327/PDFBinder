@@ -19,7 +19,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **F01** | プロジェクト基盤 | ソリューション初期化 & プロジェクト分割 (.App, .Core, .Tests) | **完了** | .NET 10.0 / WPF / xUnit |
 | **F02** | プロジェクト基盤 | アプリアイコン設定 (`icon.png` / `.ico`) | **完了** | Assets/icon.ico & icon.png |
-| **F03** | プロジェクト基盤 | CI・コーディング規約 (`GEMINI.md`) 整備 | **完了** | 初期コミット済 |
+| **F03** | プロジェクト基盤 | CI・コーディング規約 (`GEMINI.md`) 整備 | **完了** | 初期コミット済 / Issue #258 開発規約・最新仕様同期 |
 | **F04** | プロジェクト基盤 | 単一EXE発行環境（Self-Contained & Framework-Dependent / `build.ps1`） | **完了** | `dist/PDFBinder.exe` (フレームワーク依存版: 約8.4MB) & `dist/self-contained/PDFBinder.exe` (自己完結版: 約66MB) |
 | **F10** | PDF操作コア | 非破壊ドキュメント読み込み（メモリ展開/ファイルロック回避） | **完了** | PdfService (PdfSharp) |
 | **F11** | PDF操作コア | ページ回転（時計回り90°、反時計回り90°、180°、手書きインク追従幾何変換、WPFネイティブ一括アフィン変換高速化、回転時FitMode自動再計算追従、回転プレビュー歪み修正、Undo/Redo同期） | **完了** | Issue #70, #106, #238 / InkTransformHelper / PdfPageModel / PdfiumRenderer |
