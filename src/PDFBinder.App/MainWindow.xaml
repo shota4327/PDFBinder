@@ -40,6 +40,7 @@
     
     <!-- キーボードショートカット -->
     <Window.InputBindings>
+        <KeyBinding Key="N" Modifiers="Control" Command="{Binding OpenNewWindowCommand}" />
         <KeyBinding Key="O" Modifiers="Control" Command="{Binding OpenDocumentCommand}" />
         <KeyBinding Key="S" Modifiers="Control" Command="{Binding SaveDocumentCommand}" />
         <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SaveDocumentAsCommand}" />
@@ -154,11 +155,13 @@
                     <Popup x:Name="FileDropdownPopup"
                            IsOpen="{Binding IsChecked, ElementName=FileDropdownToggle, Mode=TwoWay}"
                            StaysOpen="False"
+                           Closed="OnFileDropdownPopupClosed"
                            PlacementTarget="{Binding ElementName=FileDropdownToggle}"
                            Placement="Custom"
                            CustomPopupPlacementCallback="OnFileDropdownPopupPlacement"
                            AllowsTransparency="True">
-                        <Border Background="{StaticResource SurfaceBackgroundBrush}"
+                        <Border x:Name="FileDropdownPopupBorder"
+                                Background="{StaticResource SurfaceBackgroundBrush}"
                                 BorderBrush="{StaticResource SurfaceBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="6"
@@ -183,6 +186,8 @@
                                                         Command="{Binding DataContext.SwitchDocumentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                         CommandParameter="{Binding}"
                                                         Click="OnFileDropdownItemClick"
+                                                        PreviewMouseLeftButtonDown="OnFileDropdownItemPreviewMouseLeftButtonDown"
+                                                        PreviewMouseMove="OnFileDropdownItemPreviewMouseMove"
                                                         ToolTip="{Binding FullPathOrTitle}">
                                                     <Grid HorizontalAlignment="Stretch">
                                                         <Grid.ColumnDefinitions>
@@ -634,6 +639,16 @@
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="&#xE8FF;" FontFamily="{StaticResource IconFontFamily}" FontSize="20" HorizontalAlignment="Center" Margin="0,0,0,1" />
                                     <TextBlock Text="拡大" FontSize="11" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" Margin="6,4" />
+
+                            <!-- グループ5: 【ウィンドウ】 -->
+                            <Button Command="{Binding OpenNewWindowCommand}" Style="{StaticResource RibbonToolbarButtonStyle}" ToolTip="新しいウィンドウを開く (Ctrl+N)">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE89E;" FontFamily="{StaticResource IconFontFamily}" FontSize="20" HorizontalAlignment="Center" Margin="0,0,0,1" />
+                                    <TextBlock Text="新しいウィンドウ" FontSize="11" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </WrapPanel>

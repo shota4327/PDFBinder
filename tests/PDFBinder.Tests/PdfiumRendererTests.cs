@@ -847,6 +847,38 @@ public class PdfiumRendererTests : IDisposable
         // レンダリング直後にファイルロックが残らず上書き可能であること
         File.WriteAllBytes(imagePath, File.ReadAllBytes(imagePath));
     }
+
+    [Fact]
+    public async Task MultipleInstances_ShareProcessWideRenderLockAndRenderConcurrentlySafely()
+    {
+        // Arrange: 複数ウィンドウを想定し、2つの独立した PdfiumRenderer インスタンスを生成
+        string pdfA = CreateSamplePdf("multi_window_a.pdf");
+        string pdfB = CreateSamplePdf("multi_window_b.pdf");
+        var rendererA = new PdfiumRenderer();
+        var rendererB = new PdfiumRenderer();
+
+        // Assert 1: 複数インスタンス間で単一の排他ロックを共有していること
+        Assert.Same(rendererA.RenderLock, rendererB.RenderLock);
+
+        // Act: 2つのウィンドウ相当から同時に PDFium レンダリングを実行
+        var tasks = new[]
+        {
+            rendererA.RenderPageAsync(pdfA, 0, 300, 450, PageRotation.Rotate0),
+            rendererB.RenderPageAsync(pdfB, 0, 300, 450, PageRotation.Rotate0),
+            rendererA.RenderPageAsync(pdfA, 0, 400, 600, PageRotation.Rotate0),
+            rendererB.RenderPageAsync(pdfB, 0, 400, 600, PageRotation.Rotate0)
+        };
+        var results = await Task.WhenAll(tasks);
+
+        // Assert 2: 競合・クラッシュなくすべて正常にフリーズ済みビットマップを返すこと
+        Assert.All(results, bmp =>
+        {
+            Assert.NotNull(bmp);
+            Assert.True(bmp!.IsFrozen);
+            Assert.True(bmp.PixelWidth > 0);
+        });
+        Assert.False(rendererA.RenderLock.IsLocked);
+    }
 }
 
 

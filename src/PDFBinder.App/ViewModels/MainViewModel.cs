@@ -164,6 +164,16 @@ public partial class MainViewModel : ObservableObject
     public Action? RequestCloseWindow { get; set; }
 
     /// <summary>
+    /// 空の新しいウィンドウを開く要求デリゲート
+    /// </summary>
+    public Action? RequestOpenNewWindow { get; set; }
+
+    /// <summary>
+    /// 別ウィンドウで既に開いているファイルを最前面でアクティブ化するデリゲート
+    /// </summary>
+    public Func<string, bool>? TryActivateOpenDocumentInOtherWindow { get; set; }
+
+    /// <summary>
     /// バージョン情報ダイアログ（インアプリオーバーレイ）を表示するかどうか
     /// </summary>
     [ObservableProperty]
@@ -866,6 +876,137 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 空の新しいウィンドウを開きます。
+    /// </summary>
+    [RelayCommand]
+    public void OpenNewWindow()
+    {
+        RequestOpenNewWindow?.Invoke();
+    }
+
+    /// <summary>
+    /// 指定されたドキュメントセッションをドラッグ切り離し・移動可能かどうかを判定します。
+    /// 1ファイルのみ開いている場合も別ウィンドウへの統合・ウィンドウ移動のため有効とします。
+    /// </summary>
+    /// <param name="session">対象のドキュメントセッション</param>
+    /// <returns>対象セッションがこのウィンドウに属する場合は true</returns>
+    public bool CanDetachDocument(DocumentSession? session)
+    {
+        return session != null && Documents.Contains(session);
+    }
+
+    /// <summary>
+    /// 指定されたドキュメントセッションを破棄せずに現在のウィンドウから切り離します。
+    /// 最後の1件を切り離した場合は <see cref="ActiveSession"/> を null にします。
+    /// </summary>
+    /// <param name="session">切り離すドキュメントセッション</param>
+    /// <returns>切り離しに成功した場合は true</returns>
+    public async Task<bool> DetachDocumentSessionAsync(DocumentSession session)
+    {
+        if (!CanDetachDocument(session)) return false;
+
+        await CancelAndAwaitThumbnailsAsync();
+        DetailEditor?.CancelDynamicRender();
+        session.DetailEditor.CancelDynamicRender();
+
+        int targetIndex = Documents.IndexOf(session);
+        bool wasActive = (ActiveSession == session);
+
+        if (wasActive)
+        {
+            session.IsDetailViewActive = IsDetailViewActive;
+            session.SelectedRibbonTabIndex = SelectedRibbonTabIndex;
+        }
+
+        // 元のViewModelからのイベント購読を確実に解除（セッション自体は破棄しない）
+        session.UndoRedoService.StateChanged -= OnSessionUndoRedoStateChanged;
+        session.PropertyChanged -= OnSessionPropertyChanged;
+        session.DetailEditor.PropertyChanged -= OnDetailEditorPropertyChanged;
+        session.DetailEditor.PipelineExecutionHandler = null;
+
+        Documents.Remove(session);
+
+        if (wasActive)
+        {
+            if (Documents.Count > 0)
+            {
+                int nextIndex = Math.Clamp(targetIndex, 0, Documents.Count - 1);
+                ActiveSession = Documents[nextIndex];
+            }
+            else
+            {
+                ActiveSession = null;
+            }
+        }
+
+        InvalidateRendererCacheIfUnreferenced(session.Document.FilePath);
+        StatusMessage = Documents.Count > 0
+            ? $"{session.Document.FileName} を別ウィンドウへ移動しました。"
+            : string.Empty;
+        return true;
+    }
+
+    /// <summary>
+    /// 他ウィンドウから切り離されたドキュメントセッションを現在のウィンドウへ受け入れ、アクティブ化します。
+    /// </summary>
+    /// <param name="session">受け入れるドキュメントセッション</param>
+    public void AttachDocumentSession(DocumentSession session)
+    {
+        if (session == null) return;
+
+        if (Documents.Contains(session))
+        {
+            ActiveSession = session;
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(session.Document.FilePath))
+        {
+            _pdfRenderer.RegisterBinderInkMarker(
+                session.Document.FilePath,
+                session.Document.HasBinderInkAnnotations,
+                session.Document.CleanRenderBytes);
+        }
+
+        var emptyUntitled = Documents.FirstOrDefault(d =>
+            string.IsNullOrEmpty(d.Document.FilePath) &&
+            d.Document.Pages.Count == 0 &&
+            !d.Document.IsModified);
+        if (emptyUntitled != null)
+        {
+            Documents.Remove(emptyUntitled);
+        }
+
+        Documents.Add(session);
+        ActiveSession = session;
+        StatusMessage = $"{session.Document.FileName} を表示しました。";
+    }
+
+    private void InvalidateRendererCacheIfUnreferenced(string? filePath)
+    {
+        if (string.IsNullOrEmpty(filePath)) return;
+
+        string targetFullPath;
+        try
+        {
+            targetFullPath = Path.GetFullPath(filePath);
+        }
+        catch
+        {
+            targetFullPath = filePath;
+        }
+
+        bool isReferencedByOther = Documents.Any(d =>
+            !string.IsNullOrEmpty(d.Document.FilePath) &&
+            string.Equals(Path.GetFullPath(d.Document.FilePath), targetFullPath, StringComparison.OrdinalIgnoreCase));
+
+        if (!isReferencedByOther)
+        {
+            _pdfRenderer.InvalidateCache(filePath);
+        }
+    }
+
+    /// <summary>
     /// 指定されたドキュメントセッション（省略時はアクティブセッション）を閉じます。
     /// 未保存の変更がある場合は保存確認を行います。
     /// </summary>
@@ -896,6 +1037,7 @@ public partial class MainViewModel : ObservableObject
         // 進行中のバックグラウンドサムネイルタスクを安全に中断・待機
         await CancelAndAwaitThumbnailsAsync();
         DetailEditor?.CancelDynamicRender();
+        target.DetailEditor.CancelDynamicRender();
 
         int targetIndex = Documents.IndexOf(target);
         bool wasActive = (ActiveSession == target);
@@ -1034,6 +1176,11 @@ public partial class MainViewModel : ObservableObject
         {
             ActiveSession = existing;
             StatusMessage = $"{existing.Document.FileName} を表示しました。";
+            return;
+        }
+
+        if (TryActivateOpenDocumentInOtherWindow?.Invoke(fullPath) == true)
+        {
             return;
         }
 

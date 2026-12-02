@@ -15,7 +15,8 @@ namespace PDFBinder.Core.Services;
 /// </summary>
 public class PdfiumRenderer : IPdfRenderer
 {
-    private readonly PriorityAsyncLock _renderLock = new();
+    // DocLib.Instance（pdfium.dll）はプロセス全体で非スレッドセーフなシングルトンのため、複数ウィンドウ間で排他ロックを共有する
+    private static readonly PriorityAsyncLock SharedRenderLock = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime LastWriteTimeUtc, byte[] Bytes)> _fileBytesCache = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime LastWriteTimeUtc, bool HasMarker)> _hasBinderInkMarkerCache = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime LastWriteTimeUtc, Dictionary<int, List<PdfRawLinkAnnotation>> PageLinks)> _rawLinksCache = new();
@@ -23,7 +24,7 @@ public class PdfiumRenderer : IPdfRenderer
     /// <summary>
     /// 現在のレンダリング排他ロックインスタンスを取得します（単体テスト検証用）。
     /// </summary>
-    internal PriorityAsyncLock RenderLock => _renderLock;
+    internal PriorityAsyncLock RenderLock => SharedRenderLock;
 
     /// <summary>
     /// キャッシュされているファイル数を取得します（単体テスト検証用）。
@@ -103,7 +104,7 @@ public class PdfiumRenderer : IPdfRenderer
     {
         cancellationToken.ThrowIfCancellationRequested();
         Prewarm();
-        return await _renderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
+        return await SharedRenderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -181,7 +182,7 @@ public class PdfiumRenderer : IPdfRenderer
             return await Task.Run(() => RenderImagePage(filePath, targetWidth, targetHeight, rotation, cancellationToken), cancellationToken);
         }
 
-        var releaser = await _renderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
+        var releaser = await SharedRenderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -387,7 +388,7 @@ public class PdfiumRenderer : IPdfRenderer
             return PageInteractiveData.Empty;
         }
 
-        var releaser = await _renderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
+        var releaser = await SharedRenderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -452,7 +453,7 @@ public class PdfiumRenderer : IPdfRenderer
             return new PageRenderResult(imgBmp, PageInteractiveData.Empty);
         }
 
-        var releaser = await _renderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
+        var releaser = await SharedRenderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -562,7 +563,7 @@ public class PdfiumRenderer : IPdfRenderer
             return result;
         }
 
-        var releaser = await _renderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
+        var releaser = await SharedRenderLock.AcquireAsync(priority, cancellationToken).ConfigureAwait(false);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using PDFBinder.App.Helpers;
+using PDFBinder.App.Models;
 using PDFBinder.App.Services;
 using PDFBinder.App.ViewModels;
 using PDFBinder.Core.Services;
@@ -87,6 +88,71 @@ public partial class App : Application
     }
 
     /// <summary>
+    /// 空の新しいメインウィンドウを作成して最前面に表示します。
+    /// </summary>
+    /// <param name="sourceWindow">呼び出し元のウィンドウ（通常表示時はカスケード配置の基準に使用）</param>
+    /// <returns>作成された新しいメインウィンドウ</returns>
+    public static MainWindow OpenNewEmptyWindow(MainWindow? sourceWindow = null)
+    {
+        var window = new MainWindow();
+
+        if (sourceWindow != null && sourceWindow.WindowState == WindowState.Normal)
+        {
+            var sourceBounds = new Rect(
+                sourceWindow.Left,
+                sourceWindow.Top,
+                sourceWindow.ActualWidth > 0 ? sourceWindow.ActualWidth : sourceWindow.Width,
+                sourceWindow.ActualHeight > 0 ? sourceWindow.ActualHeight : sourceWindow.Height);
+            var pos = WindowDropTargetHelper.CalculateCascadedWindowPosition(
+                sourceBounds,
+                window.Width,
+                window.Height,
+                SystemParameters.WorkArea);
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.WindowState = WindowState.Normal;
+            window.Left = pos.X;
+            window.Top = pos.Y;
+        }
+
+        window.Show();
+        WindowActivationHelper.BringToForeground(window);
+        return window;
+    }
+
+    /// <summary>
+    /// 既存のドキュメントセッションを引き継いだ新しいメインウィンドウを作成して表示します。
+    /// </summary>
+    /// <param name="session">引き継ぐドキュメントセッション</param>
+    /// <param name="dropPositionDip">ドロップされたスクリーン座標（DIP）。指定時はその近傍に通常表示サイズで配置</param>
+    /// <returns>作成された新しいメインウィンドウ</returns>
+    public static MainWindow OpenWindowWithSession(DocumentSession session, Point? dropPositionDip = null)
+    {
+        var window = new MainWindow();
+
+        if (dropPositionDip.HasValue)
+        {
+            var boundsArea = PDFBinder.App.MainWindow.ResolveDropBoundsArea(dropPositionDip.Value);
+            var pos = WindowDropTargetHelper.CalculateNewWindowPosition(
+                dropPositionDip.Value,
+                window.Width,
+                window.Height,
+                boundsArea);
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.WindowState = WindowState.Normal;
+            window.Left = pos.X;
+            window.Top = pos.Y;
+        }
+
+        window.Show();
+        if (window.DataContext is MainViewModel vm)
+        {
+            vm.AttachDocumentSession(session);
+        }
+        WindowActivationHelper.BringToForeground(window);
+        return window;
+    }
+
+    /// <summary>
     /// 新規ウィンドウを作成して指定されたファイル群を開きます。
     /// </summary>
     private static async Task OpenInNewWindowAsync(IReadOnlyList<string> files)
@@ -103,20 +169,25 @@ public partial class App : Application
 
     /// <summary>
     /// 最も直近にアクティブだった既存ウィンドウで指定されたファイル群を新しいタブとして開きます。
+    /// 既に別ウィンドウで開かれているファイルは重複オープンせず、そのウィンドウを最前面表示して切り替えます。
     /// </summary>
     private static async Task OpenInExistingActiveWindowAsync(IReadOnlyList<string> files)
     {
-        var window = WindowActivationHelper.GetMostRecentActiveWindow();
-        if (window == null)
-        {
-            window = new MainWindow();
-            window.Show();
-        }
-
-        WindowActivationHelper.BringToForeground(window);
-
         foreach (var file in files)
         {
+            if (WindowActivationHelper.TryActivateWindowWithDocument(file))
+            {
+                continue;
+            }
+
+            var window = WindowActivationHelper.GetMostRecentActiveWindow();
+            if (window == null)
+            {
+                window = new MainWindow();
+                window.Show();
+            }
+
+            WindowActivationHelper.BringToForeground(window);
             await LoadStartupFileAsync(window, file);
         }
     }

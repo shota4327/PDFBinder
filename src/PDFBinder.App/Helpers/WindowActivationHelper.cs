@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
+using PDFBinder.App.Models;
+using PDFBinder.App.ViewModels;
 
 namespace PDFBinder.App.Helpers;
 
@@ -12,8 +16,9 @@ namespace PDFBinder.App.Helpers;
 /// </summary>
 public static class WindowActivationHelper
 {
-    private static readonly Dictionary<MainWindow, DateTime> WindowActivationTimes = new();
+    private static readonly Dictionary<MainWindow, long> WindowActivationOrder = new();
     private static readonly object LockObject = new();
+    private static long _activationSequence;
 
     private const int SwShowMaximized = 3;
     private const int SwShow = 5;
@@ -35,9 +40,10 @@ public static class WindowActivationHelper
     /// <param name="window">対象のメインウィンドウ</param>
     public static void RegisterWindow(MainWindow window)
     {
+        var order = Interlocked.Increment(ref _activationSequence);
         lock (LockObject)
         {
-            WindowActivationTimes[window] = DateTime.UtcNow;
+            WindowActivationOrder[window] = order;
         }
 
         window.Activated += OnWindowActivated;
@@ -51,9 +57,10 @@ public static class WindowActivationHelper
     {
         if (sender is not MainWindow window) return;
 
+        var order = Interlocked.Increment(ref _activationSequence);
         lock (LockObject)
         {
-            WindowActivationTimes[window] = DateTime.UtcNow;
+            WindowActivationOrder[window] = order;
         }
     }
 
@@ -69,8 +76,35 @@ public static class WindowActivationHelper
 
         lock (LockObject)
         {
-            WindowActivationTimes.Remove(window);
+            WindowActivationOrder.Remove(window);
         }
+    }
+
+    /// <summary>
+    /// 現在開いているすべてのメインウィンドウを、直近アクティブ順（新しい順）に取得します。
+    /// </summary>
+    /// <returns>生存しているメインウィンドウの一覧</returns>
+    public static IReadOnlyList<MainWindow> GetOpenWindows()
+    {
+        List<MainWindow> ordered;
+        lock (LockObject)
+        {
+            ordered = WindowActivationOrder
+                .Where(kvp => kvp.Key.IsLoaded)
+                .OrderByDescending(kvp => kvp.Value)
+                .Select(kvp => kvp.Key)
+                .ToList();
+        }
+
+        if (ordered.Count > 0)
+        {
+            return ordered;
+        }
+
+        return Application.Current?.Windows
+            .OfType<MainWindow>()
+            .Where(w => w.IsLoaded)
+            .ToList() ?? new List<MainWindow>();
     }
 
     /// <summary>
@@ -79,22 +113,73 @@ public static class WindowActivationHelper
     /// <returns>直近アクティブなメインウィンドウ（存在しない場合はnull）</returns>
     public static MainWindow? GetMostRecentActiveWindow()
     {
-        lock (LockObject)
-        {
-            // 登録済みウィンドウの中で生存しているものを最終アクティブ降順で取得
-            var recent = WindowActivationTimes
-                .Where(kvp => kvp.Key.IsLoaded)
-                .OrderByDescending(kvp => kvp.Value)
-                .Select(kvp => kvp.Key)
-                .FirstOrDefault();
+        return GetOpenWindows().FirstOrDefault();
+    }
 
-            if (recent != null) return recent;
+    /// <summary>
+    /// 指定されたファイルパスを既に開いている別ウィンドウおよびドキュメントセッションを検索します。
+    /// </summary>
+    /// <param name="filePath">検索対象のファイルパス</param>
+    /// <param name="excludeWindow">検索対象から除外するウィンドウ（省略時は全ウィンドウ対象）</param>
+    /// <returns>見つかった場合はウィンドウとセッションの組、見つからない場合は null</returns>
+    public static (MainWindow Window, DocumentSession Session)? FindWindowWithOpenDocument(
+        string filePath,
+        MainWindow? excludeWindow = null)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return null;
+
+        string targetFullPath = NormalizeFullPath(filePath);
+
+        foreach (var window in GetOpenWindows())
+        {
+            if (ReferenceEquals(window, excludeWindow)) continue;
+            if (window.DataContext is not MainViewModel vm) continue;
+
+            var matchedSession = vm.Documents.FirstOrDefault(d =>
+                !string.IsNullOrEmpty(d.Document.FilePath) &&
+                string.Equals(NormalizeFullPath(d.Document.FilePath), targetFullPath, StringComparison.OrdinalIgnoreCase));
+
+            if (matchedSession != null)
+            {
+                return (window, matchedSession);
+            }
         }
 
-        // 辞書に見つからない場合は Application.Current.Windows からフォールバック探索
-        return Application.Current?.Windows
-            .OfType<MainWindow>()
-            .FirstOrDefault(w => w.IsLoaded);
+        return null;
+    }
+
+    /// <summary>
+    /// 指定されたファイルパスが別ウィンドウで既に開かれている場合、そのウィンドウを最前面に表示し該当ファイルへ切り替えます。
+    /// </summary>
+    /// <param name="filePath">確認対象のファイルパス</param>
+    /// <param name="excludeWindow">検索対象から除外するウィンドウ（省略時は全ウィンドウ対象）</param>
+    /// <returns>既存ウィンドウでアクティブ化できた場合は true、未オープンの場合は false</returns>
+    public static bool TryActivateWindowWithDocument(string filePath, MainWindow? excludeWindow = null)
+    {
+        var found = FindWindowWithOpenDocument(filePath, excludeWindow);
+        if (found == null) return false;
+
+        var (window, session) = found.Value;
+        if (window.DataContext is MainViewModel vm)
+        {
+            vm.ActiveSession = session;
+            vm.StatusMessage = $"{session.Document.FileName} を表示しました。";
+        }
+
+        BringToForeground(window);
+        return true;
+    }
+
+    private static string NormalizeFullPath(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch
+        {
+            return path;
+        }
     }
 
     /// <summary>
