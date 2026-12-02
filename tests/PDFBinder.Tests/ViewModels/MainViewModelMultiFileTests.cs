@@ -610,5 +610,66 @@ public class MainViewModelMultiFileTests
         Assert.Same(sessionB, vm.ActiveSession);
         Assert.Same(editorB, vm.DetailEditor);
     }
+
+    [Fact]
+    public async Task MultiFileDropdownIndicator_UpdatesCountAndBadgeText_AcrossOpenAndClose()
+    {
+        // Arrange
+        var service = new MockMultiPdfService();
+        var vm = new MainViewModel(pdfService: service);
+        var changedProperties = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (!string.IsNullOrEmpty(e.PropertyName))
+            {
+                changedProperties.Add(e.PropertyName);
+            }
+        };
+
+        // 0件時の初期状態
+        Assert.False(vm.HasMultipleOpenDocuments);
+        Assert.Equal(string.Empty, vm.AdditionalOpenDocumentsBadgeText);
+
+        // Act & Assert 1: 1件目を開いた時点では単一ファイル扱い（バッジ非表示）
+        await vm.OpenSingleDocumentAsync(@"C:\Folder\DocA.pdf");
+        Assert.Single(vm.Documents);
+        Assert.False(vm.HasMultipleOpenDocuments);
+        Assert.Equal(string.Empty, vm.AdditionalOpenDocumentsBadgeText);
+
+        // Act & Assert 2: 2件目を開くと複数ファイル状態となり "+1" バッジと変更通知が発生する
+        changedProperties.Clear();
+        await vm.OpenSingleDocumentAsync(@"C:\Folder\DocB.pdf");
+        Assert.Equal(2, vm.Documents.Count);
+        Assert.True(vm.HasMultipleOpenDocuments);
+        Assert.Equal("+1", vm.AdditionalOpenDocumentsBadgeText);
+        Assert.Contains(nameof(MainViewModel.HasMultipleOpenDocuments), changedProperties);
+        Assert.Contains(nameof(MainViewModel.AdditionalOpenDocumentsBadgeText), changedProperties);
+
+        // Act & Assert 3: 3件目を開くと "+2" バッジに更新される
+        await vm.OpenSingleDocumentAsync(@"C:\Folder\DocC.pdf");
+        Assert.Equal(3, vm.Documents.Count);
+        Assert.True(vm.HasMultipleOpenDocuments);
+        Assert.Equal("+2", vm.AdditionalOpenDocumentsBadgeText);
+
+        // Act & Assert 4: 2件閉じて残り1件になるとバッジ非表示に戻り、変更通知が発生する
+        await vm.CloseDocumentAsync(vm.Documents[0]);
+        Assert.Equal(2, vm.Documents.Count);
+        Assert.True(vm.HasMultipleOpenDocuments);
+        Assert.Equal("+1", vm.AdditionalOpenDocumentsBadgeText);
+
+        changedProperties.Clear();
+        await vm.CloseDocumentAsync(vm.Documents[0]);
+        Assert.Single(vm.Documents);
+        Assert.False(vm.HasMultipleOpenDocuments);
+        Assert.Equal(string.Empty, vm.AdditionalOpenDocumentsBadgeText);
+        Assert.Contains(nameof(MainViewModel.HasMultipleOpenDocuments), changedProperties);
+        Assert.Contains(nameof(MainViewModel.AdditionalOpenDocumentsBadgeText), changedProperties);
+
+        // Act & Assert 5: 最後の1件を閉じて0件になっても単一・非表示状態のままであること
+        await vm.CloseDocumentAsync(vm.Documents[0]);
+        Assert.Empty(vm.Documents);
+        Assert.False(vm.HasMultipleOpenDocuments);
+        Assert.Equal(string.Empty, vm.AdditionalOpenDocumentsBadgeText);
+    }
 }
 
