@@ -52,14 +52,14 @@ public class MainViewModelMultiWindowTests
     }
 
     [Fact]
-    public async Task CanDetachDocument_ReturnsTrueOnlyWhenMultipleDocumentsAreOpen()
+    public async Task CanDetachDocument_ReturnsTrueForAnyOpenDocumentInWindow()
     {
         var vm = new MainViewModel(pdfService: new StubPdfService());
         Assert.False(vm.CanDetachDocument(null));
 
         await vm.OpenSingleDocumentAsync(@"C:\Docs\A.pdf");
         var sessionA = vm.ActiveSession!;
-        Assert.False(vm.CanDetachDocument(sessionA));
+        Assert.True(vm.CanDetachDocument(sessionA));
 
         await vm.OpenSingleDocumentAsync(@"C:\Docs\B.pdf");
         var sessionB = vm.ActiveSession!;
@@ -69,6 +69,35 @@ public class MainViewModelMultiWindowTests
         var foreignSession = new DocumentSession(new PdfDocumentModel { FilePath = @"C:\Docs\C.pdf" });
         Assert.False(vm.CanDetachDocument(foreignSession));
         foreignSession.Dispose();
+    }
+
+    [Fact]
+    public async Task DetachLastDocument_ClearsSourceWindowWithoutDisposingAndPreservesStateInTarget()
+    {
+        var sourceVm = new MainViewModel(pdfService: new StubPdfService());
+        await sourceVm.OpenSingleDocumentAsync(@"C:\Docs\OnlyDoc.pdf");
+        var onlySession = sourceVm.ActiveSession!;
+        onlySession.UndoRedoService.Execute(new DummyUndoCommand());
+        onlySession.Document.IsModified = true;
+
+        var targetVm = new MainViewModel(pdfService: new StubPdfService());
+        await targetVm.OpenSingleDocumentAsync(@"C:\Docs\TargetDoc.pdf");
+
+        // Act: 1ファイルのみのウィンドウから切り離して別ウィンドウへ統合
+        bool detached = await sourceVm.DetachDocumentSessionAsync(onlySession);
+        Assert.True(detached);
+        Assert.Empty(sourceVm.Documents);
+        Assert.Null(sourceVm.ActiveSession);
+        Assert.False(sourceVm.HasModifiedDocuments);
+
+        targetVm.AttachDocumentSession(onlySession);
+
+        // Assert: 移動先へ統合され、未保存変更・Undo履歴が維持されていること
+        Assert.Equal(2, targetVm.Documents.Count);
+        Assert.Same(onlySession, targetVm.ActiveSession);
+        Assert.True(onlySession.Document.IsModified);
+        Assert.True(targetVm.CanUndo);
+        Assert.Single(onlySession.Document.Pages);
     }
 
     [Fact]

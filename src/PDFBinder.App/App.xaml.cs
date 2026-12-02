@@ -131,11 +131,12 @@ public partial class App : Application
 
         if (dropPositionDip.HasValue)
         {
+            var boundsArea = PDFBinder.App.MainWindow.ResolveDropBoundsArea(dropPositionDip.Value);
             var pos = WindowDropTargetHelper.CalculateNewWindowPosition(
                 dropPositionDip.Value,
                 window.Width,
                 window.Height,
-                SystemParameters.WorkArea);
+                boundsArea);
             window.WindowStartupLocation = WindowStartupLocation.Manual;
             window.WindowState = WindowState.Normal;
             window.Left = pos.X;

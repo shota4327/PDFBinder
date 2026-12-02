@@ -770,6 +770,10 @@ public partial class MainWindow : Window
             {
                 _dragPreviewHintText.Text = "このウィンドウへ移動";
             }
+            else if (DataContext is MainViewModel vm && vm.Documents.Count <= 1)
+            {
+                _dragPreviewHintText.Text = "ウィンドウを移動";
+            }
             else
             {
                 _dragPreviewHintText.Text = "新しいウィンドウで開く";
@@ -863,7 +867,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// ドロップ位置に応じて、キャンセル・既存ウィンドウへの移動・新規ウィンドウ作成を実行します。
+    /// ドロップ位置に応じて、キャンセル・既存ウィンドウへの統合（元ウィンドウ自動終了含む）・新規ウィンドウ作成・自ウィンドウ移動を実行します。
     /// </summary>
     private async Task CompleteDocumentDragAsync(DocumentSession session, Point dropPointDip)
     {
@@ -871,18 +875,77 @@ public partial class MainWindow : Window
         if (WindowDropTargetHelper.IsInsideRect(dropPointDip, _dropdownScreenBoundsDip)) return;
 
         var targetWindow = FindOtherTargetWindow(dropPointDip);
-        bool detached = await vm.DetachDocumentSessionAsync(session);
-        if (!detached) return;
-
         if (targetWindow?.DataContext is MainViewModel targetVm)
         {
+            bool isLastDocument = vm.Documents.Count <= 1;
+            bool detached = await vm.DetachDocumentSessionAsync(session);
+            if (!detached) return;
+
             targetVm.AttachDocumentSession(session);
             WindowActivationHelper.BringToForeground(targetWindow);
+
+            if (isLastDocument)
+            {
+                Close();
+            }
+            return;
         }
-        else
+
+        // 1ファイルのみ開いている状態で別ウィンドウ外へドロップした場合は、自ウィンドウ自体を移動
+        if (vm.Documents.Count <= 1)
         {
-            App.OpenWindowWithSession(session, dropPointDip);
+            MoveCurrentWindowToDropPoint(dropPointDip);
+            return;
         }
+
+        bool detachedToNew = await vm.DetachDocumentSessionAsync(session);
+        if (!detachedToNew) return;
+
+        App.OpenWindowWithSession(session, dropPointDip);
+    }
+
+    /// <summary>
+    /// 現在のウィンドウをドロップ位置へ移動します（最大化中は通常表示に復元してから配置）。
+    /// </summary>
+    private void MoveCurrentWindowToDropPoint(Point dropPointDip)
+    {
+        double targetWidth = WindowState == WindowState.Maximized && RestoreBounds.Width > 0
+            ? RestoreBounds.Width
+            : (ActualWidth > 0 ? ActualWidth : Width);
+        double targetHeight = WindowState == WindowState.Maximized && RestoreBounds.Height > 0
+            ? RestoreBounds.Height
+            : (ActualHeight > 0 ? ActualHeight : Height);
+
+        if (WindowState == WindowState.Maximized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        var boundsArea = ResolveDropBoundsArea(dropPointDip);
+        var pos = WindowDropTargetHelper.CalculateNewWindowPosition(
+            dropPointDip,
+            targetWidth,
+            targetHeight,
+            boundsArea);
+
+        Left = pos.X;
+        Top = pos.Y;
+        WindowActivationHelper.BringToForeground(this);
+    }
+
+    internal static Rect ResolveDropBoundsArea(Point dropPointDip)
+    {
+        var workArea = SystemParameters.WorkArea;
+        if (WindowDropTargetHelper.IsInsideRect(dropPointDip, workArea))
+        {
+            return workArea;
+        }
+
+        return new Rect(
+            SystemParameters.VirtualScreenLeft,
+            SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth,
+            SystemParameters.VirtualScreenHeight);
     }
 
     private MainWindow? FindOtherTargetWindow(Point pointDip)

@@ -885,17 +885,19 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 指定されたドキュメントセッションを別ウィンドウへ切り離し可能かどうかを判定します。
+    /// 指定されたドキュメントセッションをドラッグ切り離し・移動可能かどうかを判定します。
+    /// 1ファイルのみ開いている場合も別ウィンドウへの統合・ウィンドウ移動のため有効とします。
     /// </summary>
     /// <param name="session">対象のドキュメントセッション</param>
-    /// <returns>2つ以上のドキュメントが開いており対象が含まれる場合は true</returns>
+    /// <returns>対象セッションがこのウィンドウに属する場合は true</returns>
     public bool CanDetachDocument(DocumentSession? session)
     {
-        return session != null && Documents.Count > 1 && Documents.Contains(session);
+        return session != null && Documents.Contains(session);
     }
 
     /// <summary>
     /// 指定されたドキュメントセッションを破棄せずに現在のウィンドウから切り離します。
+    /// 最後の1件を切り離した場合は <see cref="ActiveSession"/> を null にします。
     /// </summary>
     /// <param name="session">切り離すドキュメントセッション</param>
     /// <returns>切り離しに成功した場合は true</returns>
@@ -926,12 +928,21 @@ public partial class MainViewModel : ObservableObject
 
         if (wasActive)
         {
-            int nextIndex = Math.Clamp(targetIndex, 0, Documents.Count - 1);
-            ActiveSession = Documents[nextIndex];
+            if (Documents.Count > 0)
+            {
+                int nextIndex = Math.Clamp(targetIndex, 0, Documents.Count - 1);
+                ActiveSession = Documents[nextIndex];
+            }
+            else
+            {
+                ActiveSession = null;
+            }
         }
 
         InvalidateRendererCacheIfUnreferenced(session.Document.FilePath);
-        StatusMessage = $"{session.Document.FileName} を別ウィンドウへ移動しました。";
+        StatusMessage = Documents.Count > 0
+            ? $"{session.Document.FileName} を別ウィンドウへ移動しました。"
+            : string.Empty;
         return true;
     }
 
