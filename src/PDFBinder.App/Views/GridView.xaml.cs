@@ -8,6 +8,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
 using PDFBinder.App.Controls;
 using PDFBinder.App.Helpers;
 using PDFBinder.App.ViewModels;
@@ -50,6 +51,9 @@ public partial class GridView : UserControl
         _mouseWheelHook = new DragMouseWheelHook();
         _mouseWheelHook.MouseWheelRotated += HandleDragMouseWheel;
 
+        Loaded += OnGridViewLoaded;
+        IsVisibleChanged += OnGridViewIsVisibleChanged;
+
         Unloaded += (s, e) =>
         {
             _autoScroller.Stop();
@@ -63,6 +67,101 @@ public partial class GridView : UserControl
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
+
+    #region 表示範囲追従サムネイル生成
+
+    /// <summary>
+    /// グリッドビュー読み込み完了時に現在の表示範囲を同期します。
+    /// </summary>
+    private void OnGridViewLoaded(object sender, RoutedEventArgs e)
+    {
+        ScheduleSyncVisibleRange();
+    }
+
+    /// <summary>
+    /// グリッドビューの表示切り替え時に現在の表示範囲を同期します。
+    /// </summary>
+    private void OnGridViewIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible)
+        {
+            ScheduleSyncVisibleRange();
+        }
+    }
+
+    private void ScheduleSyncVisibleRange()
+    {
+        var vm = ViewModel;
+        if (!IsVisible || vm == null || vm.IsDetailViewActive || vm.Document.Pages.Count == 0)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => NotifyVisibleRange(0));
+    }
+
+    /// <summary>
+    /// グリッドのスクロールやビューポート変化を検知し、表示中ページのサムネイル生成範囲を更新します。
+    /// </summary>
+    private void OnGridScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        var vm = ViewModel;
+        if (vm == null || vm.IsDetailViewActive || vm.Document.Pages.Count == 0)
+        {
+            return;
+        }
+
+        if (Math.Abs(e.VerticalChange) < 0.001 &&
+            Math.Abs(e.ViewportHeightChange) < 0.001 &&
+            Math.Abs(e.ViewportWidthChange) < 0.001 &&
+            Math.Abs(e.ExtentHeightChange) < 0.001 &&
+            Math.Abs(e.ExtentWidthChange) < 0.001)
+        {
+            return;
+        }
+
+        int debounceMs = Math.Abs(e.VerticalChange) >= 0.001
+            ? MainViewModel.GridViewThumbnailScrollDebounceMs
+            : 0;
+        NotifyVisibleRange(debounceMs);
+    }
+
+    private void NotifyVisibleRange(int debounceMs)
+    {
+        var vm = ViewModel;
+        if (vm == null || vm.IsDetailViewActive || vm.Document.Pages.Count == 0)
+        {
+            return;
+        }
+
+        (int FirstIndex, int LastIndex) visibleRange;
+        var wrapPanel = FindWrapPanel();
+        if (wrapPanel != null && wrapPanel.CurrentLayout.Count == vm.Document.Pages.Count)
+        {
+            visibleRange = wrapPanel.CalculateVisibleRange();
+        }
+        else if (GridScrollViewer.ViewportWidth > 0)
+        {
+            var layout = ThumbnailGridLayoutCalculator.Build(
+                vm.Document.Pages,
+                GridScrollViewer.ViewportWidth,
+                vm.ThumbnailSize);
+            visibleRange = layout.CalculateVisibleRange(
+                GridScrollViewer.VerticalOffset,
+                GridScrollViewer.ViewportHeight);
+        }
+        else
+        {
+            return;
+        }
+
+        if (visibleRange.FirstIndex >= 0 && visibleRange.LastIndex >= visibleRange.FirstIndex)
+        {
+            _ = vm.UpdateGridVisibleRange(visibleRange.FirstIndex, visibleRange.LastIndex, debounceMs);
+        }
+    }
+
+    #endregion
 
     #region サムネイルのマウス操作・選択処理
 
