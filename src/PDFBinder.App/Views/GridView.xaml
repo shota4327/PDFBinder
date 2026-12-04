@@ -57,6 +57,7 @@
                       PreviewMouseLeftButtonUp="OnGridPreviewMouseLeftButtonUp"
                       LostMouseCapture="OnGridLostMouseCapture"
                       PreviewMouseWheel="OnGridPreviewMouseWheel"
+                      ScrollChanged="OnGridScrollChanged"
                       DragOver="OnGridDragOver"
                       DragLeave="OnGridDragLeave"
                       Drop="OnGridDrop">

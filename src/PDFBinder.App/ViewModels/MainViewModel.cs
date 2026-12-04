@@ -31,6 +31,8 @@ public partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _thumbnailCts;
     private Task? _thumbnailTask;
     private CancellationTokenSource? _statusResetCts;
+    private int _gridVisibleFirstIndex;
+    private int _gridVisibleLastIndex = GridViewFallbackVisiblePageCount - 1;
 
     /// <summary>
     /// 現在進行中のサムネイル生成タスクを取得します（単体テスト・待機検証用）。
@@ -261,6 +263,21 @@ public partial class MainViewModel : ObservableObject
     /// 詳細エディタ表示中に先行生成するサムネイルの前後ページ半径（前後10ページ）
     /// </summary>
     public const int DetailViewThumbnailWindowRadius = 10;
+
+    /// <summary>
+    /// グリッドビューで表示範囲の前後に先行生成するサムネイルのバッファページ数（前後15ページ）
+    /// </summary>
+    public const int GridViewThumbnailBufferPages = 15;
+
+    /// <summary>
+    /// グリッドビューの高速スクロール時にサムネイル生成を遅延させるデバウンス時間（ミリ秒）
+    /// </summary>
+    public const int GridViewThumbnailScrollDebounceMs = 150;
+
+    /// <summary>
+    /// ビューポート情報未確定時のグリッド初期表示ページ数（フォールバック用）
+    /// </summary>
+    public const int GridViewFallbackVisiblePageCount = 20;
 
     [ObservableProperty]
     private double _thumbnailSize = DefaultThumbnailSize;
@@ -660,6 +677,9 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnActiveSessionChanged(DocumentSession? oldValue, DocumentSession? newValue)
     {
+        _gridVisibleFirstIndex = 0;
+        _gridVisibleLastIndex = GridViewFallbackVisiblePageCount - 1;
+
         if (oldValue != null)
         {
             oldValue.IsActive = false;
@@ -1311,7 +1331,7 @@ public partial class MainViewModel : ObservableObject
             if (!IsDetailViewActive)
             {
                 MarkDetailEditorDirty();
-                _ = GenerateThumbnailsAsync(prevCount);
+                _ = EnsureThumbnailsGeneratedAsync();
             }
             else
             {
@@ -1827,7 +1847,7 @@ public partial class MainViewModel : ObservableObject
             if (!IsDetailViewActive)
             {
                 MarkDetailEditorDirty();
-                _ = RefreshSelectedThumbnailsAsync(targets);
+                _ = EnsureThumbnailsGeneratedAsync();
             }
             else
             {
@@ -2132,14 +2152,128 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// グリッド表示に必要なサムネイルのうち、未生成または変更されたページを非同期で生成します。
-    /// 既存の生成タスクが動作中の場合は中断・待機してから新タスクを開始します。
+    /// グリッドビューの現在表示されているページ範囲を更新し、対象範囲（表示範囲＋前後15ページ）の
+    /// サムネイル生成をスケジュールします。
     /// </summary>
-    public Task EnsureThumbnailsGeneratedAsync()
+    /// <param name="firstIndex">表示中の先頭ページインデックス（0始まり）</param>
+    /// <param name="lastIndex">表示中の末尾ページインデックス（0始まり）</param>
+    /// <param name="debounceMs">スクロール停止待機デバウンス時間（ミリ秒）</param>
+    /// <returns>スケジューリングされた生成タスク</returns>
+    public Task UpdateGridVisibleRange(int firstIndex, int lastIndex, int debounceMs = GridViewThumbnailScrollDebounceMs)
     {
-        var targets = Document.Pages.Where(p => p.Thumbnail == null || p.IsThumbnailDirty).ToList();
-        if (targets.Count == 0) return Task.CompletedTask;
+        if (firstIndex < 0 || lastIndex < 0 || Document.Pages.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
 
+        int clampedFirst = Math.Clamp(firstIndex, 0, Document.Pages.Count - 1);
+        int clampedLast = Math.Clamp(lastIndex, clampedFirst, Document.Pages.Count - 1);
+        bool rangeChanged = clampedFirst != _gridVisibleFirstIndex || clampedLast != _gridVisibleLastIndex;
+
+        _gridVisibleFirstIndex = clampedFirst;
+        _gridVisibleLastIndex = clampedLast;
+
+        if (IsDetailViewActive)
+        {
+            return Task.CompletedTask;
+        }
+
+        var targets = GetGridViewTargetPages(clampedFirst, clampedLast, GridViewThumbnailBufferPages);
+        if (targets.Count == 0)
+        {
+            if (rangeChanged)
+            {
+                try
+                {
+                    _thumbnailCts?.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 既に破棄されている場合は無視
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        if (!rangeChanged && _thumbnailTask != null && !_thumbnailTask.IsCompleted)
+        {
+            return _thumbnailTask;
+        }
+
+        return EnsureThumbnailsGeneratedAsync(debounceMs);
+    }
+
+    /// <summary>
+    /// グリッドビューにおける表示範囲および前後バッファ範囲のサムネイル生成対象（優先度順）を取得します。
+    /// 画面内に見えているページを昇順で最優先とし、続いて前後バッファ範囲を距離順（前方優先）で収集します。
+    /// </summary>
+    /// <param name="visibleFirstIndex">現在表示中の先頭ページインデックス（0始まり）</param>
+    /// <param name="visibleLastIndex">現在表示中の末尾ページインデックス（0始まり）</param>
+    /// <param name="bufferPages">表示範囲の前後に追加するバッファページ数（デフォルト15ページ）</param>
+    /// <returns>生成優先度順に並んだ未生成またはダーティなページリスト</returns>
+    public List<PdfPageModel> GetGridViewTargetPages(
+        int visibleFirstIndex,
+        int visibleLastIndex,
+        int bufferPages = GridViewThumbnailBufferPages)
+    {
+        var targets = new List<PdfPageModel>();
+        int count = Document.Pages.Count;
+        if (count == 0)
+        {
+            return targets;
+        }
+
+        int first = Math.Clamp(visibleFirstIndex, 0, count - 1);
+        int last = Math.Clamp(visibleLastIndex, first, count - 1);
+        int safeBuffer = Math.Max(0, bufferPages);
+
+        // 第1優先: 画面内に表示されているページを先頭から順に収集
+        for (int i = first; i <= last; i++)
+        {
+            var page = Document.Pages[i];
+            if (page.Thumbnail == null || page.IsThumbnailDirty)
+            {
+                targets.Add(page);
+            }
+        }
+
+        // 第2優先: 表示範囲の前後バッファを距離の近い順（前方→後方の交互順）で収集
+        for (int distance = 1; distance <= safeBuffer; distance++)
+        {
+            int nextIdx = last + distance;
+            if (nextIdx < count)
+            {
+                var nextPage = Document.Pages[nextIdx];
+                if (nextPage.Thumbnail == null || nextPage.IsThumbnailDirty)
+                {
+                    targets.Add(nextPage);
+                }
+            }
+
+            int prevIdx = first - distance;
+            if (prevIdx >= 0)
+            {
+                var prevPage = Document.Pages[prevIdx];
+                if (prevPage.Thumbnail == null || prevPage.IsThumbnailDirty)
+                {
+                    targets.Add(prevPage);
+                }
+            }
+        }
+
+        return targets;
+    }
+
+    /// <summary>
+    /// グリッド表示に必要なサムネイル（現在表示範囲＋前後15ページ）のうち、
+    /// 未生成または変更されたページを非同期で生成します。
+    /// 既存の生成タスクが動作中の場合は中断してから新タスクを開始します。
+    /// </summary>
+    /// <param name="debounceMs">生成開始までのデバウンス待機時間（ミリ秒）</param>
+    public Task EnsureThumbnailsGeneratedAsync(int debounceMs = 0)
+    {
+        var targets = GetGridViewTargetPages(_gridVisibleFirstIndex, _gridVisibleLastIndex, GridViewThumbnailBufferPages);
         var oldCts = _thumbnailCts;
         try
         {
@@ -2150,22 +2284,40 @@ public partial class MainViewModel : ObservableObject
             // 既に破棄されている場合は無視
         }
 
+        if (targets.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
         var newCts = new CancellationTokenSource();
         _thumbnailCts = newCts;
 
-        var task = RunEnsureThumbnailsAsync(targets, newCts);
+        var task = RunEnsureThumbnailsAsync(newCts, debounceMs);
         _thumbnailTask = task;
         return task;
     }
 
     /// <summary>
-    /// サムネイル生成ループを実行し、各ページをレンダリングします。中断要求があった場合はその時点で終了します。
+    /// サムネイル生成ループを実行し、デバウンス待機後に最新の表示範囲から各ページをレンダリングします。
+    /// 中断要求があった場合はその時点で終了します。
     /// </summary>
-    private async Task RunEnsureThumbnailsAsync(List<PdfPageModel> targets, CancellationTokenSource cts)
+    private async Task RunEnsureThumbnailsAsync(CancellationTokenSource cts, int debounceMs)
     {
         var token = cts.Token;
         try
         {
+            if (debounceMs > 0)
+            {
+                await Task.Delay(debounceMs, token);
+            }
+
+            token.ThrowIfCancellationRequested();
+            var targets = GetGridViewTargetPages(_gridVisibleFirstIndex, _gridVisibleLastIndex, GridViewThumbnailBufferPages);
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
             IsLoading = true;
             StatusMessage = "サムネイルを生成しています...";
 
@@ -2200,6 +2352,7 @@ public partial class MainViewModel : ObservableObject
             if (ReferenceEquals(_thumbnailCts, cts))
             {
                 IsLoading = false;
+                _thumbnailTask = null;
             }
         }
     }
@@ -2476,110 +2629,6 @@ public partial class MainViewModel : ObservableObject
             _ = DetailEditor?.ScheduleDynamicRender(immediate: true);
         }
         StatusMessage = "操作をやり直しました。";
-    }
-
-    /// <summary>
-    /// バックグラウンドでサムネイル画像を生成します。
-    /// </summary>
-    private async Task GenerateThumbnailsAsync(int startIndex = 0)
-    {
-        int i = startIndex;
-        while (i < Document.Pages.Count)
-        {
-            var page = Document.Pages[i];
-            if (page.Thumbnail != null)
-            {
-                i++;
-                continue;
-            }
-
-            // 同一PDFファイルの連続ページを最大10ページ単位でバッチ取得
-            if (!string.IsNullOrEmpty(page.SourceFilePath))
-            {
-                var batchPages = new List<PdfPageModel> { page };
-                int j = i + 1;
-                while (j < Document.Pages.Count && batchPages.Count < 10)
-                {
-                    var next = Document.Pages[j];
-                    if (next.Thumbnail == null &&
-                        next.SourceFilePath == page.SourceFilePath &&
-                        next.SourcePassword == page.SourcePassword &&
-                        next.RenderRotation == page.RenderRotation)
-                    {
-                        batchPages.Add(next);
-                        j++;
-                    }
-                    else
-                    {
-                        break;
-                    }
-                }
-
-                if (batchPages.Count > 1)
-                {
-                    await UpdatePagesThumbnailsBatchAsync(batchPages);
-                    i += batchPages.Count;
-                    continue;
-                }
-            }
-
-            await UpdatePageThumbnailAsync(page);
-            i++;
-        }
-    }
-
-    /// <summary>
-    /// 同一PDFファイルの指定されたページ群のサムネイル画像をバッチレンダリングして一括設定します。
-    /// </summary>
-    private async Task UpdatePagesThumbnailsBatchAsync(IReadOnlyList<PdfPageModel> pages, CancellationToken cancellationToken = default)
-    {
-        if (pages.Count == 0 || cancellationToken.IsCancellationRequested) return;
-
-        var first = pages[0];
-        var indices = pages.Select(p => p.OriginalPageIndex).ToList();
-        var bitmaps = await _pdfRenderer.RenderPagesBatchAsync(
-            first.SourceFilePath,
-            indices,
-            ThumbnailRenderWidth,
-            ThumbnailRenderHeight,
-            first.RenderRotation,
-            cancellationToken,
-            RenderPriority.Low,
-            first.SourcePassword);
-
-        foreach (var page in pages)
-        {
-            if (bitmaps.TryGetValue(page.OriginalPageIndex, out var baseBitmap) && baseBitmap != null)
-            {
-                if (page.InkStrokes.Count > 0)
-                {
-                    page.Thumbnail = _pdfRenderer.CompositeStrokes(
-                        baseBitmap,
-                        page.InkStrokes,
-                        page.DisplayWidth,
-                        page.DisplayHeight);
-                }
-                else
-                {
-                    page.Thumbnail = baseBitmap;
-                }
-            }
-        }
-    }
-
-
-    /// <summary>
-    /// 指定されたページ群のサムネイル画像を再生成・更新します。
-    /// </summary>
-    private async Task RefreshSelectedThumbnailsAsync(IEnumerable<PdfPageModel> pages)
-    {
-        foreach (var page in pages)
-        {
-            if (await UpdatePageThumbnailAsync(page))
-            {
-                page.IsThumbnailDirty = false;
-            }
-        }
     }
 
     /// <summary>

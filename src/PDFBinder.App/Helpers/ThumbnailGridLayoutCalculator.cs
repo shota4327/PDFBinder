@@ -162,6 +162,14 @@ public sealed class ThumbnailGridLayoutCalculator
     public Rect GetItemRect(int index) => _itemRects[index];
 
     /// <summary>
+    /// 現在のスクロール位置およびビューポート高さに基づき、画面内に表示されているアイテム範囲を算出します。
+    /// </summary>
+    public (int FirstIndex, int LastIndex) CalculateVisibleRange(
+        double verticalOffset,
+        double viewportHeight)
+        => CalculateRealizationRange(verticalOffset, viewportHeight, bufferHeight: 0.0, minBufferRows: 0);
+
+    /// <summary>
     /// 現在のスクロール位置およびビューポート高さに基づき、実体化すべきアイテム範囲を二分探索で算出します。
     /// </summary>
     public (int FirstIndex, int LastIndex) CalculateRealizationRange(

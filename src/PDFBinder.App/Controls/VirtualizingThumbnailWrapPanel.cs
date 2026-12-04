@@ -65,6 +65,27 @@ public class VirtualizingThumbnailWrapPanel : VirtualizingPanelBase
     public ThumbnailGridLayoutCalculator CurrentLayout => _layout;
 
     /// <summary>
+    /// 現在のスクロール位置とビューポート高さに基づき、画面内に表示されているページ範囲を算出します。
+    /// </summary>
+    public (int FirstIndex, int LastIndex) CalculateVisibleRange()
+    {
+        if (_layout.Count == 0)
+        {
+            return (-1, -1);
+        }
+
+        double verticalOffset = 0.0;
+        double viewportHeight = 0.0;
+        if (AttachedScrollViewer != null)
+        {
+            verticalOffset = Math.Max(0.0, AttachedScrollViewer.VerticalOffset);
+            viewportHeight = AttachedScrollViewer.ViewportHeight;
+        }
+
+        return _layout.CalculateVisibleRange(verticalOffset, viewportHeight);
+    }
+
+    /// <summary>
     /// 仮想化により未実体化のページも含め、指定ビジュアル基準の全アイテム境界座標を構築します。
     /// </summary>
     public List<GridItemBounds> BuildAllItemBounds(UIElement relativeTo)

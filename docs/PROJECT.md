@@ -94,6 +94,7 @@
 | **F87** | UI・表示設定 / PDF解析 | 見開き表示機能（単一見開き・見開き連続、表紙単独表示・左/右綴じ切替、見開き時左右独立手書き＆テキスト選択・フィット計算・UI仮想化・右綴じ左右矢印反転）および PDF 初期表示フラグ（`/PageLayout`・`/ViewerPreferences` `/Direction`）の読み込み自動反映 | **完了** | Issue #251 / PdfPageLayout, PdfReadingDirection, PdfMetadataHelper, SpreadLayoutHelper, DetailSpreadRowViewModel, DetailEditorViewModel, DetailEditorView, MainWindow |
 | **F88** | パフォーマンス / 起動 | `MainWindow.xaml` の非表示モーダルオーバーレイ7種（保存確認・印刷設定・画像書き出し・バージョン情報・エラー通知・印刷待機・パスワード入力）の `UserControl` 分離および `ContentControl` + `DataTrigger` による遅延生成・アンロード化（起動時の初期Visual Tree軽量化） | **完了** | Issue #217 / MainWindow & `*OverlayControl` (7種) |
 | **F89** | UI・ウィンドウ管理 | 新しいウィンドウ対応（表示タブ「新しいウィンドウ」ボタン / `Ctrl+N`、ファイル選択プルダウンからのドラッグ＆ドロップによる別ウィンドウ切り離し・他ウィンドウ統合・単一ファイル時の元ウィンドウ自動終了および自ウィンドウ移動、未保存編集・履歴引き継ぎ、直近アクティブウィンドウへの新規オープン、クロスウィンドウ重複オープン抑止） | **完了** | Issue #176 / WindowActivationHelper, WindowDropTargetHelper, MainViewModel, MainWindow, App.xaml.cs |
+| **F90** | パフォーマンス / レンダリング | グリッドビューにおけるサムネイル生成範囲の限定（表示範囲および前後15ページのみを生成対象とし、画面内最優先・前後距離順の優先度付き生成、150msスクロール追従デバウンスによる大規模PDFのメモリ・CPU負荷大幅削減） | **完了** | Issue #187 / ThumbnailGridLayoutCalculator, VirtualizingThumbnailWrapPanel, GridView, MainViewModel |
 
 ---
 
