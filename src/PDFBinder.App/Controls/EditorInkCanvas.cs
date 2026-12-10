@@ -169,8 +169,10 @@ public class EditorInkCanvas : InkCanvas
         IsPenPressureEnabled && ToolMode == EditorToolMode.Pen && !IsStraightLine;
 
     private Point? _lineStartPoint;
+    private Point? _rawLineEndPoint;
     private Point? _currentLinePoint;
     private bool _isDrawingLine;
+    private Window? _lineDrawingKeyHostWindow;
     private Pen? _cachedLinePreviewPen;
     private Color _cachedLinePreviewColor;
     private double _cachedLinePreviewWidth;
@@ -253,9 +255,11 @@ public class EditorInkCanvas : InkCanvas
         {
             PageItem.Page.InkStrokes.StrokesChanged -= OnMasterStrokesChanged;
         }
+        DetachLineDrawingKeyHandlers();
         _parentScrollViewer = null;
         _isDrawingLine = false;
         _lineStartPoint = null;
+        _rawLineEndPoint = null;
         _currentLinePoint = null;
         _panStartPoint = null;
     }
@@ -442,9 +446,12 @@ public class EditorInkCanvas : InkCanvas
         {
             if (IsStraightLineActive)
             {
-                _lineStartPoint = e.GetPosition(this);
-                _currentLinePoint = _lineStartPoint;
+                var startPos = e.GetPosition(this);
+                _lineStartPoint = startPos;
+                _rawLineEndPoint = startPos;
+                _currentLinePoint = startPos;
                 _isDrawingLine = true;
+                AttachLineDrawingKeyHandlers();
                 CaptureMouse();
                 e.Handled = true;
                 return;
@@ -476,7 +483,8 @@ public class EditorInkCanvas : InkCanvas
 
         if (_isDrawingLine && _lineStartPoint.HasValue)
         {
-            _currentLinePoint = e.GetPosition(this);
+            _rawLineEndPoint = e.GetPosition(this);
+            UpdateCurrentLinePoint(IsShiftKeyPressed());
             InvalidateVisual();
             e.Handled = true;
             return;
@@ -503,10 +511,14 @@ public class EditorInkCanvas : InkCanvas
         if (_isDrawingLine && _lineStartPoint.HasValue && _currentLinePoint.HasValue)
         {
             var start = _lineStartPoint.Value;
-            var end = _currentLinePoint.Value;
+            var end = _rawLineEndPoint.HasValue
+                ? ResolveLineEndPoint(start, _rawLineEndPoint.Value, IsShiftKeyPressed())
+                : _currentLinePoint.Value;
             _isDrawingLine = false;
             _lineStartPoint = null;
+            _rawLineEndPoint = null;
             _currentLinePoint = null;
+            DetachLineDrawingKeyHandlers();
 
             if (IsMouseCaptured)
             {
@@ -541,11 +553,83 @@ public class EditorInkCanvas : InkCanvas
         {
             _isDrawingLine = false;
             _lineStartPoint = null;
+            _rawLineEndPoint = null;
             _currentLinePoint = null;
+            DetachLineDrawingKeyHandlers();
             InvalidateVisual();
         }
 
         base.OnLostMouseCapture(e);
+    }
+
+    /// <summary>
+    /// 現在 Shift キーが押下されているか判定します（テスト用オーバーライド対応）。
+    /// </summary>
+    private bool IsShiftKeyPressed() =>
+        IsShiftKeyPressedOverrideForTesting?.Invoke() ?? (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+
+    /// <summary>
+    /// Shift キー状態に応じて直線終点座標（スナップ有無）を解決します。
+    /// </summary>
+    private static Point ResolveLineEndPoint(Point start, Point rawEnd, bool isShiftPressed) =>
+        isShiftPressed ? StraightLineSnapHelper.SnapTo45Degrees(start, rawEnd) : rawEnd;
+
+    /// <summary>
+    /// 生終点座標と Shift キー状態をもとにプレビュー用終点座標を更新します。
+    /// </summary>
+    private void UpdateCurrentLinePoint(bool isShiftPressed)
+    {
+        if (!_lineStartPoint.HasValue || !_rawLineEndPoint.HasValue) return;
+        _currentLinePoint = ResolveLineEndPoint(_lineStartPoint.Value, _rawLineEndPoint.Value, isShiftPressed);
+    }
+
+    /// <summary>
+    /// 直線描画中の Shift キー切り替えを検知するため、親ウィンドウのキーボードイベントを購読します。
+    /// </summary>
+    private void AttachLineDrawingKeyHandlers()
+    {
+        DetachLineDrawingKeyHandlers();
+        var hostWindow = Window.GetWindow(this);
+        if (hostWindow == null) return;
+
+        hostWindow.PreviewKeyDown += OnLineDrawingWindowPreviewKeyDown;
+        hostWindow.PreviewKeyUp += OnLineDrawingWindowPreviewKeyUp;
+        _lineDrawingKeyHostWindow = hostWindow;
+    }
+
+    /// <summary>
+    /// 親ウィンドウへのキーボードイベント購読を解除します。
+    /// </summary>
+    private void DetachLineDrawingKeyHandlers()
+    {
+        if (_lineDrawingKeyHostWindow == null) return;
+
+        _lineDrawingKeyHostWindow.PreviewKeyDown -= OnLineDrawingWindowPreviewKeyDown;
+        _lineDrawingKeyHostWindow.PreviewKeyUp -= OnLineDrawingWindowPreviewKeyUp;
+        _lineDrawingKeyHostWindow = null;
+    }
+
+    private void OnLineDrawingWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_isDrawingLine || e.IsRepeat) return;
+        if (e.Key is not (Key.LeftShift or Key.RightShift)) return;
+
+        UpdateCurrentLinePoint(true);
+        InvalidateVisual();
+    }
+
+    private void OnLineDrawingWindowPreviewKeyUp(object sender, KeyEventArgs e)
+    {
+        if (!_isDrawingLine) return;
+        if (e.Key is not (Key.LeftShift or Key.RightShift)) return;
+
+        bool otherShiftPressed = e.Key == Key.LeftShift
+            ? Keyboard.IsKeyDown(Key.RightShift)
+            : Keyboard.IsKeyDown(Key.LeftShift);
+        bool stillPressed = IsShiftKeyPressedOverrideForTesting?.Invoke() ?? otherShiftPressed;
+
+        UpdateCurrentLinePoint(stillPressed);
+        InvalidateVisual();
     }
 
     /// <summary>
@@ -919,10 +1003,31 @@ public class EditorInkCanvas : InkCanvas
 
     internal bool IsDrawingLineForTesting => _isDrawingLine;
     internal Point? LineStartPointForTesting => _lineStartPoint;
+    internal Point? RawLineEndPointForTesting => _rawLineEndPoint;
     internal Point? CurrentLinePointForTesting => _currentLinePoint;
     internal Pen? CachedLinePreviewPenForTesting => _cachedLinePreviewPen;
+    internal Func<bool>? IsShiftKeyPressedOverrideForTesting { get; set; }
     internal Pen GetLinePreviewPenForTesting() => GetOrCreateLinePreviewPen();
     internal void ProcessLostMouseCaptureForTesting() => OnLostMouseCapture(new MouseEventArgs(Mouse.PrimaryDevice, 0));
+
+    internal void BeginLineDrawingForTesting(Point start)
+    {
+        _lineStartPoint = start;
+        _rawLineEndPoint = start;
+        _currentLinePoint = start;
+        _isDrawingLine = true;
+    }
+
+    internal void UpdateLineEndPointForTesting(Point rawEnd)
+    {
+        _rawLineEndPoint = rawEnd;
+        UpdateCurrentLinePoint(IsShiftKeyPressed());
+    }
+
+    internal void RefreshLineSnapForTesting(bool isShiftPressed)
+    {
+        UpdateCurrentLinePoint(isShiftPressed);
+    }
 
     #endregion
 
