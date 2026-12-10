@@ -1,12 +1,13 @@
-# PDF Binder - Build Script (.NET 10 / win-x64)
+﻿# PDF Binder - Build Script (.NET 10 / win-x64)
 # Usage:
-#   .\build.ps1                              # Build both (all)
-#   .\build.ps1 -Target self-contained       # Build Self-Contained only (Single-File EXE)
+#   .\build.ps1                              # Build Framework-Dependent only (default, DLL-separated)
 #   .\build.ps1 -Target framework-dependent  # Build Framework-Dependent only (DLL-separated)
+#   .\build.ps1 -Target self-contained       # Build Self-Contained only (Single-File EXE)
+#   .\build.ps1 -Target all                  # Build both (Framework-Dependent & Self-Contained)
 
 param(
     [ValidateSet("all", "self-contained", "framework-dependent")]
-    [string]$Target = "all"
+    [string]$Target = "framework-dependent"
 )
 
 $ErrorActionPreference = "Stop"
@@ -86,7 +87,7 @@ Write-Host " Publish Summary" -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Green
 
 $fdSummaryExe = Join-Path $distDir "PDFBinder.exe"
-if (Test-Path $fdSummaryExe) {
+if (($Target -eq "all" -or $Target -eq "framework-dependent") -and (Test-Path $fdSummaryExe)) {
     $fdItem = Get-Item $fdSummaryExe
     $fdExeSizeMb = [Math]::Round($fdItem.Length / 1MB, 2)
     $fdAllFiles = Get-ChildItem -Path $distDir -File
@@ -100,7 +101,7 @@ if (Test-Path $fdSummaryExe) {
 }
 
 $scSummaryExe = Join-Path $selfContainedDir "PDFBinder.exe"
-if (Test-Path $scSummaryExe) {
+if (($Target -eq "all" -or $Target -eq "self-contained") -and (Test-Path $scSummaryExe)) {
     $scItem = Get-Item $scSummaryExe
     $scSizeMb = [Math]::Round($scItem.Length / 1MB, 2)
     Write-Host " [Self-Contained / 自己完結版 (単一EXE形式)]" -ForegroundColor Cyan
