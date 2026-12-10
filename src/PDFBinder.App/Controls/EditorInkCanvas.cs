@@ -6,6 +6,8 @@ using System.Windows.Input.StylusPlugIns;
 using System.Windows.Media;
 using PDFBinder.App.Helpers;
 using PDFBinder.App.ViewModels;
+using PDFBinder.Core.Models;
+using PDFBinder.Core.Services;
 
 namespace PDFBinder.App.Controls;
 
@@ -58,6 +60,7 @@ public class EditorInkCanvas : InkCanvas
             {
                 oldItem.Page.InkStrokes.StrokesChanged -= canvas.OnMasterStrokesChanged;
             }
+            canvas.CancelPendingHistorySessions();
             if (e.NewValue is DetailPageItemViewModel newItem && canvas.IsLoaded)
             {
                 newItem.Page.InkStrokes.StrokesChanged -= canvas.OnMasterStrokesChanged;
@@ -235,9 +238,15 @@ public class EditorInkCanvas : InkCanvas
         Unloaded += OnUnloaded;
     }
 
+    private DetailEditorViewModel? _subscribedViewModel;
+    private List<Stroke>? _eraseBeforeStrokes;
+    private EditorToolMode? _erasingToolMode;
+    private List<(Stroke Stroke, StylusPointCollection Points, DrawingAttributes Attributes)>? _selectionEditBeforeSnapshots;
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _parentScrollViewer = null;
+        SubscribeExternalInkModified();
         if (PageItem != null)
         {
             PageItem.Page.InkStrokes.StrokesChanged -= OnMasterStrokesChanged;
@@ -255,6 +264,8 @@ public class EditorInkCanvas : InkCanvas
         {
             PageItem.Page.InkStrokes.StrokesChanged -= OnMasterStrokesChanged;
         }
+        UnsubscribeExternalInkModified();
+        CancelPendingHistorySessions();
         DetachLineDrawingKeyHandlers();
         _parentScrollViewer = null;
         _isDrawingLine = false;
@@ -268,6 +279,8 @@ public class EditorInkCanvas : InkCanvas
     {
         if (d is EditorInkCanvas canvas)
         {
+            canvas.CommitEraseSession();
+            canvas._selectionEditBeforeSnapshots = null;
             canvas.UpdateEditingMode();
             canvas.SyncStrokesWithCurrentMode();
         }
@@ -444,6 +457,11 @@ public class EditorInkCanvas : InkCanvas
 
         if (e.LeftButton == MouseButtonState.Pressed)
         {
+            if (ToolMode is EditorToolMode.EraserStroke or EditorToolMode.EraserPoint)
+            {
+                BeginEraseSession();
+            }
+
             if (IsStraightLineActive)
             {
                 var startPos = e.GetPosition(this);
@@ -542,6 +560,12 @@ public class EditorInkCanvas : InkCanvas
         base.OnPreviewMouseUp(e);
     }
 
+    protected override void OnMouseUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseUp(e);
+        CommitEraseSession();
+    }
+
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         if (ToolMode == EditorToolMode.Hand)
@@ -560,6 +584,7 @@ public class EditorInkCanvas : InkCanvas
         }
 
         base.OnLostMouseCapture(e);
+        CommitEraseSession();
     }
 
     /// <summary>
@@ -688,6 +713,10 @@ public class EditorInkCanvas : InkCanvas
             _isStylusTouching = true;
             _lastStylusActivityTime = DateTime.UtcNow;
             PurgeActiveTouches();
+            if (ToolMode is EditorToolMode.EraserStroke or EditorToolMode.EraserPoint)
+            {
+                BeginEraseSession();
+            }
             base.OnPreviewStylusDown(e);
         }
     }
@@ -708,6 +737,24 @@ public class EditorInkCanvas : InkCanvas
             _isStylusTouching = false;
             _lastStylusActivityTime = DateTime.UtcNow;
             base.OnPreviewStylusUp(e);
+        }
+    }
+
+    protected override void OnStylusUp(StylusEventArgs e)
+    {
+        base.OnStylusUp(e);
+        if (IsStylusDevice(e))
+        {
+            CommitEraseSession();
+        }
+    }
+
+    protected override void OnLostStylusCapture(StylusEventArgs e)
+    {
+        base.OnLostStylusCapture(e);
+        if (IsStylusDevice(e))
+        {
+            CommitEraseSession();
         }
     }
 
@@ -895,7 +942,7 @@ public class EditorInkCanvas : InkCanvas
     private void HandleTwoFingerPinchZoom()
     {
         if (_parentScrollViewer == null || _activeTouchPoints.Count < 2) return;
-        var vm = (DataContext as DetailEditorViewModel) ?? FindParentViewModel<DetailEditorViewModel>(this);
+        var vm = ResolveDetailEditorViewModel();
         if (vm == null) return;
 
         var points = _activeTouchPoints.Values.Take(2).ToArray();
@@ -1143,7 +1190,8 @@ public class EditorInkCanvas : InkCanvas
                 _isInternalStrokeSync = false;
             }
 
-            CommitNewStroke(e.Stroke);
+            string description = ToolMode == EditorToolMode.Highlighter ? "蛍光ペンの描画" : "ペンの描画";
+            CommitNewStroke(e.Stroke, description);
             base.OnStrokeCollected(e);
             return;
         }
@@ -1152,9 +1200,9 @@ public class EditorInkCanvas : InkCanvas
     }
 
     /// <summary>
-    /// 新規ストロークをページマスターにコミットし、キャッシュの更新を要求します。
+    /// 新規ストロークをページマスターにコミットし、キャッシュの更新と履歴登録を要求します。
     /// </summary>
-    private void CommitNewStroke(Stroke stroke)
+    private void CommitNewStroke(Stroke stroke, string description = "手書きの描画")
     {
         if (PageItem == null) return;
 
@@ -1169,6 +1217,7 @@ public class EditorInkCanvas : InkCanvas
         }
 
         RequestCacheUpdate();
+        RecordInkCommand(new AddStrokeCommand(PageItem.Page, stroke, description));
     }
 
     /// <summary>
@@ -1177,12 +1226,11 @@ public class EditorInkCanvas : InkCanvas
     public void RequestCacheUpdate()
     {
         if (PageItem == null) return;
-        var vm = (DataContext as DetailEditorViewModel) ?? FindParentViewModel<DetailEditorViewModel>(this);
-        vm?.UpdatePageStrokeCache(PageItem);
+        ResolveDetailEditorViewModel()?.UpdatePageStrokeCache(PageItem);
     }
 
     /// <summary>
-    /// InkCanvas内部のStrokes変更時イベントハンドラー（消しゴム操作時等のマスター同期）。
+    /// InkCanvas内部のStrokes変更時イベントハンドラー（消しゴム・選択削除等のマスター同期と履歴記録）。
     /// </summary>
     private void OnCanvasStrokesChanged(object? sender, StrokeCollectionChangedEventArgs e)
     {
@@ -1190,31 +1238,48 @@ public class EditorInkCanvas : InkCanvas
 
         if (IsEraserOrSelectMode(ToolMode))
         {
-            _isInternalStrokeSync = true;
-            try
+            List<Stroke>? beforeStrokes = (ToolMode == EditorToolMode.Select && _eraseBeforeStrokes == null)
+                ? PageItem.Page.InkStrokes.ToList()
+                : null;
+
+            SyncCanvasDeltaToMaster(e);
+
+            if (beforeStrokes != null)
             {
-                if (e.Removed.Count > 0)
+                var afterStrokes = PageItem.Page.InkStrokes.ToList();
+                if (!beforeStrokes.SequenceEqual(afterStrokes))
                 {
-                    foreach (var s in e.Removed)
-                    {
-                        PageItem.Page.InkStrokes.Remove(s);
-                    }
-                }
-                if (e.Added.Count > 0)
-                {
-                    foreach (var s in e.Added)
-                    {
-                        if (!PageItem.Page.InkStrokes.Contains(s))
-                        {
-                            PageItem.Page.InkStrokes.Add(s);
-                        }
-                    }
+                    string desc = e.Removed.Count > 0 && e.Added.Count == 0
+                        ? "ストロークの削除"
+                        : "ストロークの編集";
+                    RecordInkCommand(new ReplacePageStrokesCommand(PageItem.Page, beforeStrokes, afterStrokes, desc));
                 }
             }
-            finally
+        }
+    }
+
+    private void SyncCanvasDeltaToMaster(StrokeCollectionChangedEventArgs e)
+    {
+        if (PageItem == null) return;
+
+        _isInternalStrokeSync = true;
+        try
+        {
+            foreach (var s in e.Removed)
             {
-                _isInternalStrokeSync = false;
+                PageItem.Page.InkStrokes.Remove(s);
             }
+            foreach (var s in e.Added)
+            {
+                if (!PageItem.Page.InkStrokes.Contains(s))
+                {
+                    PageItem.Page.InkStrokes.Add(s);
+                }
+            }
+        }
+        finally
+        {
+            _isInternalStrokeSync = false;
         }
     }
 
@@ -1235,6 +1300,176 @@ public class EditorInkCanvas : InkCanvas
         }
     }
 
+    /// <inheritdoc/>
+    protected override void OnSelectionMoving(InkCanvasSelectionEditingEventArgs e)
+    {
+        CaptureSelectionBeforeSnapshots();
+        base.OnSelectionMoving(e);
+    }
+
+    /// <inheritdoc/>
+    protected override void OnSelectionMoved(EventArgs e)
+    {
+        base.OnSelectionMoved(e);
+        CommitSelectionTransform("ストロークの移動");
+    }
+
+    /// <inheritdoc/>
+    protected override void OnSelectionResizing(InkCanvasSelectionEditingEventArgs e)
+    {
+        CaptureSelectionBeforeSnapshots();
+        base.OnSelectionResizing(e);
+    }
+
+    /// <inheritdoc/>
+    protected override void OnSelectionResized(EventArgs e)
+    {
+        base.OnSelectionResized(e);
+        CommitSelectionTransform("ストロークのサイズ変更");
+    }
+
+    /// <inheritdoc/>
+    protected override void OnSelectionChanged(EventArgs e)
+    {
+        base.OnSelectionChanged(e);
+        _selectionEditBeforeSnapshots = null;
+    }
+
+    /// <summary>
+    /// 消しゴムドラッグ開始時のページストローク状態を記録します。
+    /// </summary>
+    internal void BeginEraseSession()
+    {
+        if (PageItem == null || _eraseBeforeStrokes != null) return;
+        if (ToolMode is not (EditorToolMode.EraserStroke or EditorToolMode.EraserPoint)) return;
+
+        _eraseBeforeStrokes = PageItem.Page.InkStrokes.ToList();
+        _erasingToolMode = ToolMode;
+    }
+
+    /// <summary>
+    /// 消しゴムドラッグ終了時に変更有無を判定し、1操作としてUndo/Redo履歴へ登録します。
+    /// </summary>
+    internal void CommitEraseSession()
+    {
+        if (_eraseBeforeStrokes == null || PageItem == null)
+        {
+            _eraseBeforeStrokes = null;
+            _erasingToolMode = null;
+            return;
+        }
+
+        var beforeStrokes = _eraseBeforeStrokes;
+        var mode = _erasingToolMode;
+        _eraseBeforeStrokes = null;
+        _erasingToolMode = null;
+
+        var afterStrokes = PageItem.Page.InkStrokes.ToList();
+        if (!beforeStrokes.SequenceEqual(afterStrokes))
+        {
+            string desc = mode == EditorToolMode.EraserStroke ? "全体消し" : "部分消し";
+            RecordInkCommand(new ReplacePageStrokesCommand(PageItem.Page, beforeStrokes, afterStrokes, desc));
+        }
+    }
+
+    /// <summary>
+    /// 選択ツールによる移動・リサイズ開始前のストローク状態スナップショットを保存します。
+    /// </summary>
+    internal void CaptureSelectionBeforeSnapshots()
+    {
+        if (_selectionEditBeforeSnapshots != null) return;
+
+        var selected = GetSelectedStrokes();
+        if (selected.Count == 0) return;
+
+        _selectionEditBeforeSnapshots = selected
+            .Select(s => (s, s.StylusPoints.Clone(), s.DrawingAttributes.Clone()))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 選択ツールによる移動・リサイズ確定時のUndo/Redoコマンドを履歴へ登録します。
+    /// </summary>
+    internal void CommitSelectionTransform(string description)
+    {
+        if (_selectionEditBeforeSnapshots == null || PageItem == null)
+        {
+            _selectionEditBeforeSnapshots = null;
+            return;
+        }
+
+        var snapshots = _selectionEditBeforeSnapshots
+            .Select(item => new StrokeTransformSnapshot(
+                item.Stroke,
+                item.Points,
+                item.Attributes,
+                item.Stroke.StylusPoints.Clone(),
+                item.Stroke.DrawingAttributes.Clone()))
+            .ToList();
+        _selectionEditBeforeSnapshots = null;
+
+        if (snapshots.Count == 0) return;
+
+        PageItem.Page.IsModified = true;
+        PageItem.Page.IsThumbnailDirty = true;
+        RecordInkCommand(new TransformStrokesCommand(PageItem.Page, snapshots, description));
+    }
+
+    private void CancelPendingHistorySessions()
+    {
+        _eraseBeforeStrokes = null;
+        _erasingToolMode = null;
+        _selectionEditBeforeSnapshots = null;
+    }
+
+    private void SubscribeExternalInkModified()
+    {
+        var vm = ResolveDetailEditorViewModel();
+        if (ReferenceEquals(_subscribedViewModel, vm)) return;
+
+        UnsubscribeExternalInkModified();
+        if (vm != null)
+        {
+            vm.InkStrokesExternallyModified += OnExternalInkStrokesModified;
+            _subscribedViewModel = vm;
+        }
+    }
+
+    private void UnsubscribeExternalInkModified()
+    {
+        if (_subscribedViewModel != null)
+        {
+            _subscribedViewModel.InkStrokesExternallyModified -= OnExternalInkStrokesModified;
+            _subscribedViewModel = null;
+        }
+    }
+
+    private void OnExternalInkStrokesModified(PdfPageModel page)
+    {
+        if (PageItem?.Page != page) return;
+
+        CancelPendingHistorySessions();
+        if (GetSelectedStrokes().Count > 0)
+        {
+            Select(new StrokeCollection());
+        }
+
+        if (IsEraserOrSelectMode(ToolMode))
+        {
+            SyncStrokesWithCurrentMode();
+        }
+    }
+
+    private void RecordInkCommand(IInkUndoableCommand command)
+    {
+        ResolveDetailEditorViewModel()?.RecordInkCommand(command);
+    }
+
+    private DetailEditorViewModel? ResolveDetailEditorViewModel()
+    {
+        return (DataContext as DetailEditorViewModel) ?? FindParentViewModel<DetailEditorViewModel>(this);
+    }
+
     #endregion
 
     /// <summary>
@@ -1251,7 +1486,7 @@ public class EditorInkCanvas : InkCanvas
         var stroke = new Stroke(points, DefaultDrawingAttributes.Clone());
         if (PageItem != null && !IsEraserOrSelectMode(ToolMode))
         {
-            CommitNewStroke(stroke);
+            CommitNewStroke(stroke, "直線の描画");
         }
         else
         {

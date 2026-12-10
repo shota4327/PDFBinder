@@ -23,8 +23,12 @@ public partial class DetailEditorViewModel : ObservableObject, IDisposable
     private readonly IStrokeCacheService _strokeCacheService;
     private readonly Action _onBackToGrid;
     private readonly Func<int, PdfPageModel?> _pageLookup;
-    private readonly Stack<StrokeCollection> _strokeUndoStack = new();
-    private readonly Stack<StrokeCollection> _strokeRedoStack = new();
+
+    /// <summary>ドキュメント共有のUndo/Redo履歴サービス</summary>
+    public IUndoRedoService? UndoRedoService { get; set; }
+
+    /// <summary>外部（Undo/Redo等）によって特定ページの手書きストロークが変更された際の通知イベント</summary>
+    public event Action<PdfPageModel>? InkStrokesExternallyModified;
 
     private CancellationTokenSource? _renderCts;
     private long _renderGeneration;
@@ -252,12 +256,6 @@ public partial class DetailEditorViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private double _zoom = 1.0;
-
-    [ObservableProperty]
-    private bool _canUndoStroke;
-
-    [ObservableProperty]
-    private bool _canRedoStroke;
 
     /// <summary>黄色のプリセット・蛍光ペンデフォルト色（Tailwind Yellow 500: #EAB308）</summary>
     public static readonly Color YellowPresetColor = Color.FromRgb(0xEA, 0xB3, 0x08);
@@ -1540,6 +1538,58 @@ public partial class DetailEditorViewModel : ObservableObject, IDisposable
             item.Page.DisplayHeight,
             targetWidth,
             targetHeight);
+    }
+
+    /// <summary>
+    /// すでに適用済みの手書き操作コマンドをドキュメントのUndo/Redo履歴へ登録します。
+    /// </summary>
+    public void RecordInkCommand(IInkUndoableCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        UndoRedoService?.Record(command);
+    }
+
+    /// <summary>
+    /// 外部操作（Undo/Redoなど）による対象ページの手書き変更をキャッシュおよびキャンバスへ通知します。
+    /// </summary>
+    public void NotifyInkExternallyModified(PdfPageModel page)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+
+        var item = Pages.FirstOrDefault(p => p.Page == page);
+        if (item != null)
+        {
+            if (EditorInkCanvas.IsEraserOrSelectMode(SelectedTool))
+            {
+                item.StrokeCache = null;
+            }
+            else
+            {
+                UpdatePageStrokeCache(item);
+            }
+        }
+
+        InkStrokesExternallyModified?.Invoke(page);
+    }
+
+    /// <summary>
+    /// 指定されたページが現在の詳細ビュー表示範囲内に見えているかどうかを判定します。
+    /// </summary>
+    public bool IsPageCurrentlyVisible(PdfPageModel page)
+    {
+        if (page == null) return false;
+
+        return PageViewMode switch
+        {
+            DetailPageViewMode.TwoPage =>
+                CurrentSpreadRow?.LeftPage?.Page == page ||
+                CurrentSpreadRow?.RightPage?.Page == page,
+            DetailPageViewMode.Continuous or DetailPageViewMode.TwoPageContinuous =>
+                VisiblePagesProvider != null
+                    ? VisiblePagesProvider().Any(p => p.Page == page)
+                    : CurrentPage == page,
+            _ => CurrentPage == page
+        };
     }
 
     /// <summary>
