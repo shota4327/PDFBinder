@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using PDFBinder.App.Controls;
+using PDFBinder.App.Helpers;
 using PDFBinder.App.ViewModels;
 using PDFBinder.Core.Models;
 using PDFBinder.Core.Services;
@@ -415,6 +416,167 @@ public class DetailEditorStraightLineTests
             Assert.Equal(Colors.Blue.R, highlighterColor.R);
             Assert.Equal(Colors.Blue.G, highlighterColor.G);
             Assert.Equal(Colors.Blue.B, highlighterColor.B);
+        });
+    }
+
+    [Theory]
+    [InlineData(200.0, 115.0, 200.0, 100.0)] // 0° (水平右)
+    [InlineData(200.0, 180.0, 190.0, 190.0)] // 45° (右下)
+    [InlineData(115.0, 220.0, 100.0, 220.0)] // 90° (垂直下)
+    [InlineData(20.0, 200.0, 10.0, 190.0)]   // 135° (左下)
+    [InlineData(10.0, 110.0, 10.0, 100.0)]   // 180° (水平左)
+    [InlineData(20.0, 40.0, 30.0, 30.0)]     // 225° (左上)
+    [InlineData(90.0, 10.0, 100.0, 10.0)]    // 270° (垂直上)
+    [InlineData(180.0, 40.0, 170.0, 30.0)]   // 315° (右上)
+    public void StraightLineSnapHelper_SnapTo45Degrees_SnapsAllEightDirections(
+        double rawX, double rawY, double expectedX, double expectedY)
+    {
+        // Arrange
+        var start = new Point(100.0, 100.0);
+        var rawEnd = new Point(rawX, rawY);
+
+        // Act
+        var snapped = StraightLineSnapHelper.SnapTo45Degrees(start, rawEnd);
+
+        // Assert
+        Assert.Equal(expectedX, snapped.X, 6);
+        Assert.Equal(expectedY, snapped.Y, 6);
+    }
+
+    [Fact]
+    public void StraightLineSnapHelper_SnapTo45Degrees_ZeroLength_ReturnsStart()
+    {
+        // Arrange
+        var start = new Point(50.0, 80.0);
+
+        // Act
+        var snapped = StraightLineSnapHelper.SnapTo45Degrees(start, start);
+
+        // Assert
+        Assert.Equal(start, snapped);
+    }
+
+    [Fact]
+    public void StraightLineSnapHelper_SnapTo45Degrees_NearSectorBoundary_SnapsToNearestDirection()
+    {
+        // Arrange
+        var start = new Point(100.0, 100.0);
+
+        // Act & Assert: 22.5度未満（約19.8度）は0度（水平）へスナップ
+        var nearHorizontal = StraightLineSnapHelper.SnapTo45Degrees(start, new Point(200.0, 136.0));
+        Assert.Equal(200.0, nearHorizontal.X, 6);
+        Assert.Equal(100.0, nearHorizontal.Y, 6);
+
+        // Act & Assert: 22.5度超（約25.6度）は45度（斜め）へスナップ
+        var nearDiagonal = StraightLineSnapHelper.SnapTo45Degrees(start, new Point(200.0, 148.0));
+        Assert.Equal(174.0, nearDiagonal.X, 6);
+        Assert.Equal(174.0, nearDiagonal.Y, 6);
+    }
+
+    [Fact]
+    public void EditorInkCanvas_StraightLine_WithShiftPressed_SnapsPreviewAndCommit()
+    {
+        RunInSta(() =>
+        {
+            // Arrange
+            var page = new PdfPageModel { Width = 500, Height = 800 };
+            var pageItem = new DetailPageItemViewModel(page);
+            var canvas = new EditorInkCanvas
+            {
+                ToolMode = EditorToolMode.Pen,
+                IsStraightLine = true,
+                PageItem = pageItem,
+                IsShiftKeyPressedOverrideForTesting = () => true
+            };
+
+            // Act 1: Shift押下状態でドラッグ中のプレビュー座標更新
+            canvas.BeginLineDrawingForTesting(new Point(100.0, 100.0));
+            canvas.UpdateLineEndPointForTesting(new Point(200.0, 115.0));
+
+            // Assert 1: プレビュー座標が水平にスナップされていること
+            Assert.Equal(new Point(200.0, 100.0), canvas.CurrentLinePointForTesting);
+            Assert.Equal(new Point(200.0, 115.0), canvas.RawLineEndPointForTesting);
+
+            // Act 2: マウスアップによるコミット
+            var onMouseUp = typeof(EditorInkCanvas).GetMethod("OnPreviewMouseUp",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            Assert.NotNull(onMouseUp);
+
+            var mouseArgs = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+            {
+                RoutedEvent = UIElement.PreviewMouseUpEvent
+            };
+            onMouseUp.Invoke(canvas, new object[] { mouseArgs });
+
+            // Assert 2: スナップ後座標でストロークが確定し、内部状態がクリアされること
+            Assert.False(canvas.IsDrawingLineForTesting);
+            Assert.Null(canvas.LineStartPointForTesting);
+            Assert.Null(canvas.RawLineEndPointForTesting);
+            Assert.Null(canvas.CurrentLinePointForTesting);
+            Assert.Single(page.InkStrokes);
+
+            var stroke = page.InkStrokes[0];
+            Assert.Equal(2, stroke.StylusPoints.Count);
+            Assert.Equal(100.0, stroke.StylusPoints[0].X);
+            Assert.Equal(100.0, stroke.StylusPoints[0].Y);
+            Assert.Equal(200.0, stroke.StylusPoints[1].X);
+            Assert.Equal(100.0, stroke.StylusPoints[1].Y);
+        });
+    }
+
+    [Fact]
+    public void EditorInkCanvas_StraightLine_MidDragShiftToggle_UpdatesPreviewImmediately()
+    {
+        RunInSta(() =>
+        {
+            // Arrange
+            bool isShiftPressed = false;
+            var canvas = new EditorInkCanvas
+            {
+                ToolMode = EditorToolMode.Pen,
+                IsStraightLine = true,
+                IsShiftKeyPressedOverrideForTesting = () => isShiftPressed
+            };
+
+            // Act 1: Shift OFFで移動
+            canvas.BeginLineDrawingForTesting(new Point(100.0, 100.0));
+            canvas.UpdateLineEndPointForTesting(new Point(200.0, 115.0));
+            Assert.Equal(new Point(200.0, 115.0), canvas.CurrentLinePointForTesting);
+
+            // Act 2: マウス位置固定のまま途中でShift ONへ切り替え
+            isShiftPressed = true;
+            canvas.RefreshLineSnapForTesting(true);
+            Assert.Equal(new Point(200.0, 100.0), canvas.CurrentLinePointForTesting);
+
+            // Act 3: マウス位置固定のまま途中でShift OFFへ戻す
+            isShiftPressed = false;
+            canvas.RefreshLineSnapForTesting(false);
+            Assert.Equal(new Point(200.0, 115.0), canvas.CurrentLinePointForTesting);
+        });
+    }
+
+    [Fact]
+    public void EditorInkCanvas_OnLostMouseCapture_ClearsRawLineEndPoint()
+    {
+        RunInSta(() =>
+        {
+            // Arrange
+            var canvas = new EditorInkCanvas
+            {
+                ToolMode = EditorToolMode.Pen,
+                IsStraightLine = true
+            };
+            canvas.BeginLineDrawingForTesting(new Point(10.0, 20.0));
+            canvas.UpdateLineEndPointForTesting(new Point(50.0, 60.0));
+
+            // Act
+            canvas.ProcessLostMouseCaptureForTesting();
+
+            // Assert
+            Assert.False(canvas.IsDrawingLineForTesting);
+            Assert.Null(canvas.LineStartPointForTesting);
+            Assert.Null(canvas.RawLineEndPointForTesting);
+            Assert.Null(canvas.CurrentLinePointForTesting);
         });
     }
 
