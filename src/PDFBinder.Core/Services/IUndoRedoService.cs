@@ -26,11 +26,26 @@ public interface IUndoRedoService
     /// <summary>リドゥ可能かどうか</summary>
     bool CanRedo { get; }
 
+    /// <summary>次にアンドゥされる操作の説明（履歴がない場合はnull）</summary>
+    string? NextUndoDescription { get; }
+
+    /// <summary>次にリドゥされる操作の説明（履歴がない場合はnull）</summary>
+    string? NextRedoDescription { get; }
+
     /// <summary>アンドゥスタックが変更された時のイベント</summary>
     event EventHandler? StateChanged;
 
+    /// <summary>次にアンドゥされるコマンドを取得します（履歴がない場合はnull）。</summary>
+    IUndoableCommand? PeekUndo();
+
+    /// <summary>次にリドゥされるコマンドを取得します（履歴がない場合はnull）。</summary>
+    IUndoableCommand? PeekRedo();
+
     /// <summary>コマンドを実行し、アンドゥスタックに登録します。</summary>
     void Execute(IUndoableCommand command);
+
+    /// <summary>すでに適用済みの操作コマンドをアンドゥスタックに直接登録します。</summary>
+    void Record(IUndoableCommand command);
 
     /// <summary>直前の操作を取り消します。</summary>
     void Undo();

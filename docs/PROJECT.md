@@ -37,7 +37,7 @@
 | **F31** | UI・グリッド俯瞰 | ドラッグ＆ドロップによるページ並び替え | **完了** | DragDrop.DoDragDrop / MovePage |
 | **F32** | UI・ファイル操作 | 外部PDFのドラッグ＆ドロップ共通化（詳細・グリッド両ビュー対応、共通ドロップ案内オーバーレイ表示） | **完了** | Issue #23 追加改修-2 / MainWindow |
 | **F33** | UI・グリッド俯瞰 | 複数選択・一括操作（回転・削除・分割） | **完了** | CheckBox / Batch commands |
-| **F34** | UI・グリッド俯瞰 | Undo / Redo（元に戻す・やり直す） | **完了** | UndoRedoService / Ctrl+Z, Ctrl+Y |
+| **F34** | UI・グリッド俯瞰 / 手書き詳細 | Undo / Redo（ページ操作・全手書き操作統合、タイトルバークイックアクセス配置、動的ツールチップ、別ページ自動スクロール、履歴上限200件） | **完了** | Issue #50 / UndoRedoService, InkUndoCommands, EditorInkCanvas / Ctrl+Z, Ctrl+Y |
 | **F35** | UI・グリッド俯瞰 | メインヘッダーツールバー刷新（リボンタブ化・手書きツール統合・太さ刷新・ツール並び替え・移動デフォルト化） | **完了** | Issue #3, #7, #15, #17, #93, #94 |
 | **F40** | 手書き詳細 | ページダブルクリックでの詳細エディタ切り替え（216 DPI高解像度化） | **完了** | DetailEditorView.xaml / Issue #21 |
 | **F41** | 手書き詳細 | ペンツール（色・太さ変更・現在値強調・独立状態保持） | **完了** | Issue #26 / DetailEditorViewModel |

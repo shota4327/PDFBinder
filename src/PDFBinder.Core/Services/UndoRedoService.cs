@@ -9,7 +9,9 @@ public class UndoRedoService : IUndoRedoService
 {
     private readonly Stack<IUndoableCommand> _undoStack = new();
     private readonly Stack<IUndoableCommand> _redoStack = new();
-    private const int MaxHistoryCount = 100;
+
+    /// <summary>保持する履歴の最大件数</summary>
+    public const int MaxHistoryCount = 200;
 
     /// <inheritdoc/>
     public bool CanUndo => _undoStack.Count > 0;
@@ -18,13 +20,32 @@ public class UndoRedoService : IUndoRedoService
     public bool CanRedo => _redoStack.Count > 0;
 
     /// <inheritdoc/>
+    public string? NextUndoDescription => _undoStack.Count > 0 ? _undoStack.Peek().Description : null;
+
+    /// <inheritdoc/>
+    public string? NextRedoDescription => _redoStack.Count > 0 ? _redoStack.Peek().Description : null;
+
+    /// <inheritdoc/>
     public event EventHandler? StateChanged;
+
+    /// <inheritdoc/>
+    public IUndoableCommand? PeekUndo() => _undoStack.Count > 0 ? _undoStack.Peek() : null;
+
+    /// <inheritdoc/>
+    public IUndoableCommand? PeekRedo() => _redoStack.Count > 0 ? _redoStack.Peek() : null;
 
     /// <inheritdoc/>
     public void Execute(IUndoableCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
         command.Execute();
+        Record(command);
+    }
+
+    /// <inheritdoc/>
+    public void Record(IUndoableCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
 
         _undoStack.Push(command);
         _redoStack.Clear();

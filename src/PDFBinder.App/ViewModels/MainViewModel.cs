@@ -59,6 +59,8 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasOpenDocuments))]
     [NotifyPropertyChangedFor(nameof(CanUndo))]
     [NotifyPropertyChangedFor(nameof(CanRedo))]
+    [NotifyPropertyChangedFor(nameof(UndoToolTip))]
+    [NotifyPropertyChangedFor(nameof(RedoToolTip))]
     private DocumentSession? _activeSession;
 
     /// <summary>開いているドキュメントが存在するかどうか</summary>
@@ -573,6 +575,16 @@ public partial class MainViewModel : ObservableObject
     public bool CanUndo => CurrentUndoRedoService.CanUndo;
     public bool CanRedo => CurrentUndoRedoService.CanRedo;
 
+    /// <summary>「元に戻す」ボタンのツールチップ文字列</summary>
+    public string UndoToolTip => CurrentUndoRedoService.NextUndoDescription is { Length: > 0 } desc
+        ? $"元に戻す: {desc} (Ctrl+Z)"
+        : "元に戻す (Ctrl+Z)";
+
+    /// <summary>「やり直す」ボタンのツールチップ文字列</summary>
+    public string RedoToolTip => CurrentUndoRedoService.NextRedoDescription is { Length: > 0 } desc
+        ? $"やり直す: {desc} (Ctrl+Y)"
+        : "やり直す (Ctrl+Y)";
+
     /// <summary>
     /// 未保存の変更を持つドキュメントが1つ以上存在するかどうかを取得します。
     /// </summary>
@@ -600,6 +612,7 @@ public partial class MainViewModel : ObservableObject
         _printQueueService.JobCompleted += OnPrintJobCompleted;
 
         _detailEditor = new DetailEditorViewModel(_pdfRenderer, _document);
+        _detailEditor.UndoRedoService = _undoRedoService;
         _detailEditor.PipelineExecutionHandler = delayMs => ScheduleDetailViewPipelineAsync(delayMs);
         _detailEditor.PropertyChanged += OnDetailEditorPropertyChanged;
 
@@ -610,6 +623,8 @@ public partial class MainViewModel : ObservableObject
         {
             OnPropertyChanged(nameof(CanUndo));
             OnPropertyChanged(nameof(CanRedo));
+            OnPropertyChanged(nameof(UndoToolTip));
+            OnPropertyChanged(nameof(RedoToolTip));
             UndoCommand.NotifyCanExecuteChanged();
             RedoCommand.NotifyCanExecuteChanged();
             UpdateDocumentPageProperties();
@@ -629,6 +644,7 @@ public partial class MainViewModel : ObservableObject
     /// </summary>
     private DocumentSession CreateDocumentSession(PdfDocumentModel document, IUndoRedoService? undoRedoService = null)
     {
+        var resolvedUndoRedo = undoRedoService ?? new UndoRedoService();
         var editor = new DetailEditorViewModel(
             _pdfRenderer,
             document,
@@ -638,9 +654,10 @@ public partial class MainViewModel : ObservableObject
         {
             editor.UpdateViewportSize(DetailEditor.ViewportWidth, DetailEditor.ViewportHeight);
         }
+        editor.UndoRedoService = resolvedUndoRedo;
         editor.PipelineExecutionHandler = delayMs => ScheduleDetailViewPipelineAsync(delayMs);
         editor.PropertyChanged += OnDetailEditorPropertyChanged;
-        return new DocumentSession(document, undoRedoService, editor, _pdfRenderer);
+        return new DocumentSession(document, resolvedUndoRedo, editor, _pdfRenderer);
     }
 
     private void OnDetailEditorPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -739,7 +756,10 @@ public partial class MainViewModel : ObservableObject
         else
         {
             Document = new PdfDocumentModel();
-            DetailEditor = new DetailEditorViewModel(_pdfRenderer, Document);
+            DetailEditor = new DetailEditorViewModel(_pdfRenderer, Document)
+            {
+                UndoRedoService = _undoRedoService
+            };
             IsDetailViewActive = true;
             SelectedRibbonTabIndex = 0;
         }
@@ -751,6 +771,8 @@ public partial class MainViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanUndo));
         OnPropertyChanged(nameof(CanRedo));
+        OnPropertyChanged(nameof(UndoToolTip));
+        OnPropertyChanged(nameof(RedoToolTip));
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
         UpdateDocumentPageProperties();
@@ -775,6 +797,8 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasOpenDocuments));
         OnPropertyChanged(nameof(CanUndo));
         OnPropertyChanged(nameof(CanRedo));
+        OnPropertyChanged(nameof(UndoToolTip));
+        OnPropertyChanged(nameof(RedoToolTip));
         OnPropertyChanged(nameof(IsImageDocumentActive));
         OnPropertyChanged(nameof(CanAppendDocument));
         OnPropertyChanged(nameof(CanAddBlankPage));
@@ -2598,25 +2622,60 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void Undo()
     {
+        if (!CurrentUndoRedoService.CanUndo) return;
+
+        var command = CurrentUndoRedoService.PeekUndo();
         CurrentUndoRedoService.Undo();
-        if (!IsDetailViewActive)
+
+        if (command is IInkUndoableCommand inkCmd)
         {
-            MarkDetailEditorDirty();
-            _ = EnsureThumbnailsGeneratedAsync();
+            HandleInkUndoRedoPostAction(inkCmd, isUndo: true);
+            return;
         }
-        else
-        {
-            DetailEditor?.InitializeDocument(Document);
-            DetailEditor?.OnPageDimensionsChanged();
-            _ = DetailEditor?.ScheduleDynamicRender(immediate: true);
-        }
+
+        HandlePageUndoRedoPostAction();
         StatusMessage = "操作を取り消しました。";
     }
 
     [RelayCommand]
     public void Redo()
     {
+        if (!CurrentUndoRedoService.CanRedo) return;
+
+        var command = CurrentUndoRedoService.PeekRedo();
         CurrentUndoRedoService.Redo();
+
+        if (command is IInkUndoableCommand inkCmd)
+        {
+            HandleInkUndoRedoPostAction(inkCmd, isUndo: false);
+            return;
+        }
+
+        HandlePageUndoRedoPostAction();
+        StatusMessage = "操作をやり直しました。";
+    }
+
+    private void HandleInkUndoRedoPostAction(IInkUndoableCommand inkCmd, bool isUndo)
+    {
+        DetailEditor?.NotifyInkExternallyModified(inkCmd.TargetPage);
+
+        if (Document.Pages.Contains(inkCmd.TargetPage))
+        {
+            if (IsDetailViewActive && DetailEditor != null && !DetailEditor.IsPageCurrentlyVisible(inkCmd.TargetPage))
+            {
+                DetailEditor.ScrollToPage(inkCmd.TargetPage);
+            }
+
+            _ = RefreshSinglePageThumbnailSafeAsync(inkCmd.TargetPage);
+        }
+
+        StatusMessage = isUndo
+            ? $"操作を取り消しました（{inkCmd.Description}）。"
+            : $"操作をやり直しました（{inkCmd.Description}）。";
+    }
+
+    private void HandlePageUndoRedoPostAction()
+    {
         if (!IsDetailViewActive)
         {
             MarkDetailEditorDirty();
@@ -2628,7 +2687,21 @@ public partial class MainViewModel : ObservableObject
             DetailEditor?.OnPageDimensionsChanged();
             _ = DetailEditor?.ScheduleDynamicRender(immediate: true);
         }
-        StatusMessage = "操作をやり直しました。";
+    }
+
+    private async Task RefreshSinglePageThumbnailSafeAsync(PdfPageModel page)
+    {
+        try
+        {
+            if (await UpdatePageThumbnailAsync(page))
+            {
+                page.IsThumbnailDirty = false;
+            }
+        }
+        catch (Exception)
+        {
+            // バックグラウンドサムネイル更新失敗時はグリッド再表示時の通常再生成に委ねる
+        }
     }
 
     /// <summary>

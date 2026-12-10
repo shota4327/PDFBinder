@@ -93,14 +93,14 @@
         <!-- 最上段：統合タイトルバー＆タブバー -->
         <Border Grid.Row="0" Height="38" Background="{StaticResource HeaderBackgroundBrush}" BorderBrush="{StaticResource SurfaceBorderBrush}" BorderThickness="0,0,0,1">
             <Grid>
-                <!-- 左側：アプリアイコン ＋ タブ -->
+                <!-- 左側：アプリアイコン ＋ クイックアクセス ＋ タブ -->
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Stretch">
                     <!-- アプリアイコン（クリック時にバージョン情報プルダウン表示） -->
                     <Button Style="{StaticResource AppIconButtonStyle}"
                             WindowChrome.IsHitTestVisibleInChrome="True"
                             ToolTip="PDF Binder (version)"
                             Click="OnAppIconButtonClick"
-                            Margin="8,0,6,0"
+                            Margin="8,0,4,0"
                             VerticalAlignment="Center">
                         <Image Source="Assets/icon.png" Width="18" Height="18" />
                         <Button.ContextMenu>
@@ -112,6 +112,33 @@
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
+
+                    <!-- クイックアクセスツールバー（元に戻す・やり直す） -->
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                Margin="2,0,2,0"
+                                WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button x:Name="QuickAccessUndoButton"
+                                Command="{Binding UndoCommand}"
+                                IsEnabled="{Binding CanUndo}"
+                                Style="{StaticResource TitleBarQuickAccessButtonStyle}"
+                                ToolTip="{Binding UndoToolTip}">
+                            <TextBlock Text="&#xE166;" FontFamily="{StaticResource IconFontFamily}" FontSize="15" />
+                        </Button>
+                        <Button x:Name="QuickAccessRedoButton"
+                                Command="{Binding RedoCommand}"
+                                IsEnabled="{Binding CanRedo}"
+                                Style="{StaticResource TitleBarQuickAccessButtonStyle}"
+                                ToolTip="{Binding RedoToolTip}"
+                                Margin="2,0,0,0">
+                            <TextBlock Text="&#xE15A;" FontFamily="{StaticResource IconFontFamily}" FontSize="15" />
+                        </Button>
+                    </StackPanel>
+
+                    <!-- 区切り線 -->
+                    <Border Width="1" Height="16"
+                            Background="{StaticResource SurfaceBorderBrush}"
+                            Margin="4,0,6,0"
+                            VerticalAlignment="Center" />
 
                     <!-- タブ（クリック可能にするため IsHitTestVisibleInChrome="True"） -->
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom"
@@ -363,22 +390,6 @@
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="&#xE92E;" FontFamily="{StaticResource IconFontFamily}" FontSize="20" HorizontalAlignment="Center" Margin="0,0,0,1" />
                                     <TextBlock Text="削除" FontSize="11" HorizontalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-
-                            <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" Margin="6,4" />
-
-                            <!-- 履歴（リボンスタイル） -->
-                            <Button Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Style="{StaticResource RibbonToolbarButtonStyle}" ToolTip="元に戻す (Ctrl+Z)">
-                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE166;" FontFamily="{StaticResource IconFontFamily}" FontSize="20" HorizontalAlignment="Center" Margin="0,0,0,1" />
-                                    <TextBlock Text="元に戻す" FontSize="11" HorizontalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <Button Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Style="{StaticResource RibbonToolbarButtonStyle}" ToolTip="やり直す (Ctrl+Y)">
-                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE15A;" FontFamily="{StaticResource IconFontFamily}" FontSize="20" HorizontalAlignment="Center" Margin="0,0,0,1" />
-                                    <TextBlock Text="やり直す" FontSize="11" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </WrapPanel>

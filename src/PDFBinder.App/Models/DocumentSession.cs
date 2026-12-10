@@ -117,6 +117,7 @@ public partial class DocumentSession : ObservableObject, IDisposable
         Document = document ?? throw new ArgumentNullException(nameof(document));
         UndoRedoService = undoRedoService ?? new UndoRedoService();
         DetailEditor = detailEditor ?? new DetailEditorViewModel(pdfRenderer ?? new PdfiumRenderer(), document, autoLoadBackground: false);
+        DetailEditor.UndoRedoService ??= UndoRedoService;
 
         Document.PropertyChanged += OnDocumentPropertyChanged;
         DetailEditor.PropertyChanged += OnDetailEditorPropertyChanged;
