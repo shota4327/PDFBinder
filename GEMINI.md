@@ -74,8 +74,9 @@
     - PRマージ後は、`git checkout master`、`git pull origin master`、`git fetch --prune` を順番に実行してローカルを最新化する。
     - **`master` 上ではコミットを一切行わず**、最新化されたマージコミットに対して直ちに対応するGitタグ（`vX.Y.Z`）を作成してリモートへプッシュ（`git tag vX.Y.Z`、`git push origin vX.Y.Z`）すること。
   - **マージ完了時の配布バイナリ自動発行（必須）**:
-    - 上記のGitタグ付け完了後、必ず `powershell -ExecutionPolicy Bypass -File .\build.ps1`（配布バイナリ発行スクリプト）を実行し、`dist/`（フレームワーク依存版: DLL分離形式）および `dist/self-contained/PDFBinder.exe`（自己完結版: 単一EXE形式）に最新の配布ファイルを書き出し・更新すること。
-    - 生成された各バイナリ・フォルダの出力パス、バージョン、およびサイズをユーザーへの作業完了報告に明記すること。
+    - 上記のGitタグ付け完了後、原則として `powershell -ExecutionPolicy Bypass -File .\build.ps1`（デフォルト: `-Target framework-dependent`）を実行し、`dist/`（フレームワーク依存版: DLL分離形式）に最新の配布ファイルを書き出し・更新すること。
+    - 自己完結版（`dist/self-contained/PDFBinder.exe`）のビルドは、ユーザーから明示的な指示があった場合のみ `-Target self-contained` または `-Target all` を指定して実行すること。
+    - 生成されたバイナリ・フォルダの出力パス、バージョン、およびサイズをユーザーへの作業完了報告に明記すること。
 
 ### 3.2 実装計画（Plan）＆検証報告（Walkthrough）のライフサイクル
 - **Plan & Walkthrough の永続記録と同時コミット（必須）**:
